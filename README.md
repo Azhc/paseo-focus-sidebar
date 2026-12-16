@@ -2,6 +2,10 @@
 
 A high-density, cross-host focus workspace sidebar plugin for [Paseo](https://paseo.sh), designed for rapidly switching between 3–5 active tasks across multiple machines without losing visibility into live status or drowning in old workspaces.
 
+![Focus Sidebar View](assets/screenshot-en.png)
+
+![Display & Font Settings](assets/screenshot-settings-en.png)
+
 ## Features
 
 - **Four-Tier Focus Layout**:

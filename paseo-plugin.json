@@ -6,10 +6,17 @@
   "translations": {
     "zh-CN": {
       "name": "焦点工作树 (Focus Sidebar)",
-      "description": "跨主机高密度工作区侧边栏：柔和原版配色、紧凑双行、需关注/置顶/时间分桶、Agent 点阵展开、快捷归档与字体外观自定义。"
+      "description": "跨主机高密度工作区侧边栏：柔和原版配色、紧凑双行、需关注/置顶/时间分桶、Agent 点阵展开、快捷归档与字体外观自定义。",
+      "media": [
+        "assets/screenshot-zh-CN.png",
+        "assets/screenshot-settings-zh-CN.png"
+      ]
     }
   },
-  "media": [],
+  "media": [
+    "assets/screenshot-en.png",
+    "assets/screenshot-settings-en.png"
+  ],
   "requirements": {
     "paseo": ">=0.21.5"
   }
