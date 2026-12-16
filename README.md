@@ -62,6 +62,7 @@ paseo plugin add /path/to/paseo-focus-sidebar
 ```bash
 npm install
 npm run typecheck
+npm run screenshots # Regenerate privacy-safe 2x EN & zh-CN assets (uses local Chrome/Chromium or CHROME_PATH)
 ```
 
 Requires Paseo `>=0.21.5`.

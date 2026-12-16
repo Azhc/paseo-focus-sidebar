@@ -19,7 +19,8 @@
     "shared/"
   ],
   "scripts": {
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "screenshots": "node scripts/render-screenshots.mjs"
   },
   "devDependencies": {
     "@getpaseo/plugin": "0.21.5",
