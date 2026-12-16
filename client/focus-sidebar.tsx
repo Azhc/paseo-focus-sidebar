@@ -1,0 +1,1725 @@
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Platform, Pressable, Text, View, type ViewStyle } from "react-native";
+import {
+  useAgent,
+  useAgents,
+  useHosts,
+  usePaseo,
+  useTranslation,
+  useWorkspace,
+  useWorkspaces,
+  type AgentRef,
+  type PluginSidebarViewProps,
+  type WorkspaceRef,
+} from "@getpaseo/plugin/client";
+import type { PluginTheme, PluginWorkspaceSnapshot } from "@getpaseo/plugin";
+import { Icon, Modal, ScrollView, TextInput, useToast } from "@getpaseo/plugin/client/ui";
+import type { SidebarTimeBasis } from "../shared/settings";
+import { resolveAppearance, type ResolvedAppearance } from "./appearance";
+import { messages } from "./i18n";
+import {
+  BUCKET_ORDER,
+  classifyWorkspaceBucket,
+  compareWorkspaces,
+  formatRelativeTime,
+  getAgentDisplayTitle,
+  getAgentDotColor,
+  getLabelColor,
+  getWorkspaceActivityMs,
+  getWorkspaceDisplayTitle,
+  getWorkspaceIndicatorColor,
+  isLiveIndicator,
+  isOlderThanDays,
+  matchesWorkspaceQuery,
+  type WorkspaceBucketKey,
+} from "./model";
+import {
+  AppearanceSettingsControls,
+  useAppearanceSettingsState,
+} from "./settings-screen";
+
+const IS_WEB = Platform.OS === "web";
+
+function withAlpha(hexOrColor: string, alpha: number, fallback: string): string {
+  const m = /^#([0-9a-f]{6})$/i.exec(hexOrColor.trim());
+  if (!m) return fallback;
+  const r = parseInt(m[1].slice(0, 2), 16);
+  const g = parseInt(m[1].slice(2, 4), 16);
+  const b = parseInt(m[1].slice(4, 6), 16);
+  return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+}
+
+function getErrorMessage(err: unknown): string {
+  if (err instanceof Error && err.message) return err.message;
+  return String(err);
+}
+
+const AgentDot = memo(function AgentDot({
+  agentRef,
+  theme,
+}: {
+  agentRef: AgentRef;
+  theme: PluginTheme;
+}) {
+  const agent = useAgent(agentRef);
+  const color = agent ? getAgentDotColor(agent, theme) : theme.colors.foregroundMuted;
+  const isMuted =
+    !agent ||
+    (agent.status !== "running" &&
+      agent.status !== "initializing" &&
+      agent.status !== "error" &&
+      !agent.requiresAttention);
+
+  return (
+    <View
+      style={{
+        width: 5,
+        height: 5,
+        borderRadius: 99,
+        backgroundColor: color,
+        opacity: isMuted ? 0.35 : 0.9,
+      }}
+    />
+  );
+});
+
+interface AgentSubRowProps {
+  agentRef: AgentRef;
+  isActive: boolean;
+  nowMs: number;
+  theme: PluginTheme;
+  appearance: ResolvedAppearance;
+  onSelect: (ref: AgentRef) => void;
+}
+
+const AgentSubRow = memo(function AgentSubRow({
+  agentRef,
+  isActive,
+  nowMs,
+  theme,
+  appearance,
+  onSelect,
+}: AgentSubRowProps) {
+  const agent = useAgent(agentRef);
+  const { t } = useTranslation(messages);
+  const [hovered, setHovered] = useState(false);
+
+  if (!agent) return null;
+
+  const dotColor = getAgentDotColor(agent, theme);
+  const title = getAgentDisplayTitle(agent);
+  const lastMs = Date.parse(agent.lastActivityAt) || 0;
+  const rel = formatRelativeTime(lastMs, nowMs, t("justNow"));
+
+  let statusText = "";
+  if (agent.status === "error" || agent.attentionReason === "error") {
+    statusText = t("statusFailed");
+  } else if (agent.attentionReason === "permission") {
+    statusText = t("statusNeedsInput");
+  } else if (agent.status === "running" || agent.status === "initializing") {
+    statusText = t("statusRunning");
+  } else if (agent.requiresAttention && agent.attentionReason === "finished") {
+    statusText = t("statusAttention");
+  }
+
+  const metaText = statusText ? (rel ? `${statusText} · ${rel}` : statusText) : rel;
+  const activeBg = withAlpha(theme.colors.foreground, 0.08, theme.colors.surface2);
+  const hoverBg = withAlpha(theme.colors.foreground, 0.045, theme.colors.surface1);
+
+  const webHoverProps = IS_WEB
+    ? ({
+        onMouseEnter: () => setHovered(true),
+        onMouseLeave: () => setHovered(false),
+      } as Record<string, unknown>)
+    : {};
+
+  return (
+    <Pressable
+      onPress={() => onSelect(agentRef)}
+      style={{
+        flexDirection: "row",
+        alignItems: "center",
+        height: appearance.subRowHeight,
+        paddingLeft: 24,
+        paddingRight: 10,
+        gap: 7,
+        backgroundColor: isActive ? activeBg : hovered ? hoverBg : "transparent",
+        borderRadius: 6,
+        marginHorizontal: appearance.rowMarginHorizontal + 2,
+      }}
+      {...webHoverProps}
+    >
+      <View
+        style={{
+          width: 5,
+          height: 5,
+          borderRadius: 99,
+          backgroundColor: dotColor,
+          opacity: statusText ? 0.9 : 0.35,
+          flexShrink: 0,
+        }}
+      />
+      <Text
+        numberOfLines={1}
+        style={{
+          flex: 1,
+          fontSize: appearance.subFontSize,
+          fontFamily: appearance.fontFamily,
+          color: isActive ? theme.colors.foreground : theme.colors.foregroundMuted,
+          opacity: isActive ? appearance.titleActiveOpacity : appearance.metaOpacity,
+          fontWeight: isActive ? "500" : "400",
+        }}
+      >
+        {title}
+      </Text>
+      {metaText ? (
+        <Text
+          numberOfLines={1}
+          style={{
+            fontSize: appearance.metaFontSize - 0.5,
+            fontFamily: appearance.fontFamily,
+            color:
+              statusText && agent.status !== "idle"
+                ? dotColor
+                : theme.colors.foregroundMuted,
+            opacity: statusText ? 0.9 : appearance.metaOpacity,
+            flexShrink: 0,
+          }}
+        >
+          {metaText}
+        </Text>
+      ) : null}
+    </Pressable>
+  );
+});
+
+interface WorkspaceRowProps {
+  workspaceRef: WorkspaceRef;
+  hostLabel: string;
+  showHostChip: boolean;
+  isActive: boolean;
+  activeAgentKey: string | null;
+  isExpanded: boolean;
+  isCompactLayout: boolean;
+  nowMs: number;
+  timeBasis: SidebarTimeBasis;
+  theme: PluginTheme;
+  appearance: ResolvedAppearance;
+  onToggleExpand: (key: string) => void;
+  onOpenWorkspace: (ref: WorkspaceRef) => void;
+  onOpenAgent: (ref: AgentRef) => void;
+  onTogglePin: (ws: PluginWorkspaceSnapshot) => void;
+  onEditWorkspace: (ws: PluginWorkspaceSnapshot) => void;
+  onArchiveWorkspace: (ws: PluginWorkspaceSnapshot) => void;
+  onOpenTouchActions: (ws: PluginWorkspaceSnapshot) => void;
+}
+
+const WorkspaceRow = memo(function WorkspaceRow({
+  workspaceRef,
+  hostLabel,
+  showHostChip,
+  isActive,
+  activeAgentKey,
+  isExpanded,
+  isCompactLayout,
+  nowMs,
+  timeBasis,
+  theme,
+  appearance,
+  onToggleExpand,
+  onOpenWorkspace,
+  onOpenAgent,
+  onTogglePin,
+  onEditWorkspace,
+  onArchiveWorkspace,
+  onOpenTouchActions,
+}: WorkspaceRowProps) {
+  const ws = useWorkspace(workspaceRef);
+  const { t } = useTranslation(messages);
+  const [hovered, setHovered] = useState(false);
+  const [confirmingArchive, setConfirmingArchive] = useState(false);
+  const confirmTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const agentQuery = useMemo(
+    () => ({
+      where: (a: { background: boolean; workspace: { key: string } }) =>
+        !a.background && a.workspace.key === workspaceRef.key,
+      orderBy: ["lastActivityAt", "desc"] as const,
+    }),
+    [workspaceRef.key],
+  );
+  const agentRefs = useAgents(agentQuery);
+
+  useEffect(() => {
+    return () => {
+      if (confirmTimerRef.current) clearTimeout(confirmTimerRef.current);
+    };
+  }, []);
+
+  if (!ws) return null;
+
+  const displayTitle = getWorkspaceDisplayTitle(ws);
+  const indicatorColor = getWorkspaceIndicatorColor(ws.indicator, theme);
+  const isLive = isLiveIndicator(ws.indicator);
+  const activityMs = getWorkspaceActivityMs(ws, timeBasis);
+  const relTime = formatRelativeTime(activityMs, nowMs, t("justNow"));
+  const showHoverActions = IS_WEB && !isCompactLayout && (hovered || confirmingArchive);
+
+  // Soft Paseo-native neutral row surfaces (no harsh white or bright accent bars)
+  const activeBg = withAlpha(theme.colors.foreground, 0.085, theme.colors.surface2);
+  const hoverBg = withAlpha(theme.colors.foreground, 0.045, theme.colors.surface1);
+  const chipBg = withAlpha(theme.colors.foreground, 0.06, theme.colors.surface2);
+  const ringColor = withAlpha(indicatorColor, 0.2, "transparent");
+
+  const handleArchivePress = () => {
+    if (!confirmingArchive) {
+      setConfirmingArchive(true);
+      if (confirmTimerRef.current) clearTimeout(confirmTimerRef.current);
+      confirmTimerRef.current = setTimeout(() => {
+        setConfirmingArchive(false);
+      }, 3500);
+      return;
+    }
+    if (confirmTimerRef.current) clearTimeout(confirmTimerRef.current);
+    setConfirmingArchive(false);
+    onArchiveWorkspace(ws);
+  };
+
+  const webHoverProps = IS_WEB
+    ? ({
+        onMouseEnter: () => setHovered(true),
+        onMouseLeave: () => setHovered(false),
+      } as Record<string, unknown>)
+    : {};
+
+  const visibleLabels = ws.labels.slice(0, 2);
+  const extraLabelCount = Math.max(0, ws.labels.length - visibleLabels.length);
+
+  return (
+    <View style={{ marginBottom: 1 }}>
+      <Pressable
+        onPress={() => onOpenWorkspace(workspaceRef)}
+        style={{
+          minHeight: appearance.rowMinHeight,
+          paddingVertical: appearance.rowPaddingVertical,
+          paddingHorizontal: appearance.rowPaddingHorizontal,
+          marginHorizontal: appearance.rowMarginHorizontal,
+          borderRadius: 7,
+          backgroundColor: isActive ? activeBg : hovered ? hoverBg : "transparent",
+          justifyContent: "center",
+          gap: appearance.rowGap,
+        }}
+        {...webHoverProps}
+      >
+        {/* Line 1: Status dot + Title + Time / Quick actions */}
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 7 }}>
+          <View
+            style={{
+              width: 11,
+              height: 11,
+              borderRadius: 99,
+              alignItems: "center",
+              justifyContent: "center",
+              backgroundColor: isLive ? ringColor : "transparent",
+              flexShrink: 0,
+            }}
+          >
+            <View
+              style={{
+                width: 6,
+                height: 6,
+                borderRadius: 99,
+                backgroundColor: indicatorColor,
+                opacity: isLive ? 0.92 : 0.3,
+              }}
+            />
+          </View>
+
+          <Text
+            numberOfLines={1}
+            style={{
+              flex: 1,
+              fontSize: appearance.titleFontSize,
+              lineHeight: appearance.titleLineHeight,
+              fontFamily: appearance.fontFamily,
+              fontWeight: isActive ? "500" : "400",
+              color: theme.colors.foreground,
+              opacity:
+                isActive || hovered
+                  ? appearance.titleActiveOpacity
+                  : appearance.titleOpacity,
+            }}
+          >
+            {displayTitle}
+          </Text>
+
+          {showHoverActions ? (
+            <View style={{ flexDirection: "row", alignItems: "center", gap: 2, flexShrink: 0 }}>
+              <Pressable
+                accessibilityLabel={ws.pinnedAt ? t("unpin") : t("pin")}
+                onPress={(e) => {
+                  e.stopPropagation?.();
+                  onTogglePin(ws);
+                }}
+                style={{
+                  paddingHorizontal: 4,
+                  paddingVertical: 2,
+                  borderRadius: 4,
+                }}
+              >
+                <Icon
+                  name={ws.pinnedAt ? "PinOff" : "Pin"}
+                  size={12.5}
+                  color={ws.pinnedAt ? theme.colors.statusWarning : theme.colors.foregroundMuted}
+                />
+              </Pressable>
+
+              <Pressable
+                accessibilityLabel={t("edit")}
+                onPress={(e) => {
+                  e.stopPropagation?.();
+                  onEditWorkspace(ws);
+                }}
+                style={{
+                  paddingHorizontal: 4,
+                  paddingVertical: 2,
+                  borderRadius: 4,
+                }}
+              >
+                <Icon name="Pencil" size={12.5} color={theme.colors.foregroundMuted} />
+              </Pressable>
+
+              <Pressable
+                accessibilityLabel={confirmingArchive ? t("confirmArchive") : t("archive")}
+                onPress={(e) => {
+                  e.stopPropagation?.();
+                  handleArchivePress();
+                }}
+                style={{
+                  paddingHorizontal: confirmingArchive ? 5 : 4,
+                  paddingVertical: 2,
+                  borderRadius: 4,
+                  backgroundColor: confirmingArchive
+                    ? withAlpha(theme.colors.statusDanger, 0.16, theme.colors.surface2)
+                    : "transparent",
+                }}
+              >
+                {confirmingArchive ? (
+                  <Text
+                    style={{
+                      fontSize: appearance.metaFontSize - 0.5,
+                      fontWeight: "500",
+                      fontFamily: appearance.fontFamily,
+                      color: theme.colors.statusDanger,
+                    }}
+                  >
+                    {t("confirmArchive")}
+                  </Text>
+                ) : (
+                  <Icon name="Archive" size={12.5} color={theme.colors.foregroundMuted} />
+                )}
+              </Pressable>
+            </View>
+          ) : (
+            <View style={{ flexDirection: "row", alignItems: "center", gap: 4, flexShrink: 0 }}>
+              {relTime ? (
+                <Text
+                  numberOfLines={1}
+                  style={{
+                    fontSize: appearance.metaFontSize,
+                    fontFamily: appearance.fontFamily,
+                    color: theme.colors.foregroundMuted,
+                    opacity: appearance.metaOpacity,
+                  }}
+                >
+                  {relTime}
+                </Text>
+              ) : null}
+              {isCompactLayout || !IS_WEB ? (
+                <Pressable
+                  accessibilityLabel={t("moreActions")}
+                  onPress={(e) => {
+                    e.stopPropagation?.();
+                    onOpenTouchActions(ws);
+                  }}
+                  style={{ padding: 2, borderRadius: 4 }}
+                >
+                  <Icon name="MoreHorizontal" size={13} color={theme.colors.foregroundMuted} />
+                </Pressable>
+              ) : null}
+            </View>
+          )}
+        </View>
+
+        {/* Line 2: Host · Project · Custom Labels + Right-side Agent dot matrix */}
+        <View
+          style={{
+            flexDirection: "row",
+            alignItems: "center",
+            justifyContent: "space-between",
+            paddingLeft: 18,
+            gap: 8,
+          }}
+        >
+          <View
+            style={{
+              flex: 1,
+              flexDirection: "row",
+              alignItems: "center",
+              gap: 5,
+              overflow: "hidden",
+            }}
+          >
+            {showHostChip ? (
+              <View
+                style={{
+                  paddingHorizontal: 5,
+                  paddingVertical: 1,
+                  borderRadius: 4,
+                  backgroundColor: chipBg,
+                  flexShrink: 0,
+                }}
+              >
+                <Text
+                  numberOfLines={1}
+                  style={{
+                    fontSize: appearance.metaFontSize - 0.5,
+                    fontFamily: appearance.fontFamily,
+                    color: theme.colors.foregroundMuted,
+                    opacity: appearance.metaOpacity,
+                  }}
+                >
+                  {hostLabel}
+                </Text>
+              </View>
+            ) : null}
+
+            <Text
+              numberOfLines={1}
+              style={{
+                fontSize: appearance.metaFontSize,
+                fontFamily: appearance.fontFamily,
+                color: theme.colors.foregroundMuted,
+                opacity: appearance.metaOpacity,
+                flexShrink: 1,
+              }}
+            >
+              {ws.projectDisplayName}
+            </Text>
+
+            {visibleLabels.map((lbl) => {
+              const tinted = appearance.labelStyle === "tinted";
+              const lc = getLabelColor(lbl);
+              return (
+                <View
+                  key={lbl}
+                  style={{
+                    paddingHorizontal: 5,
+                    paddingVertical: 1,
+                    borderRadius: 4,
+                    backgroundColor: tinted
+                      ? withAlpha(lc, 0.12, chipBg)
+                      : chipBg,
+                    flexShrink: 0,
+                  }}
+                >
+                  <Text
+                    numberOfLines={1}
+                    style={{
+                      fontSize: appearance.metaFontSize - 0.5,
+                      fontFamily: appearance.fontFamily,
+                      color: tinted ? lc : theme.colors.foregroundMuted,
+                      opacity: tinted ? 0.88 : appearance.metaOpacity,
+                    }}
+                  >
+                    {lbl}
+                  </Text>
+                </View>
+              );
+            })}
+
+            {extraLabelCount > 0 ? (
+              <Text
+                style={{
+                  fontSize: appearance.metaFontSize - 0.5,
+                  fontFamily: appearance.fontFamily,
+                  color: theme.colors.foregroundMuted,
+                  opacity: appearance.metaOpacity,
+                  flexShrink: 0,
+                }}
+              >
+                +{extraLabelCount}
+              </Text>
+            ) : null}
+          </View>
+
+          {agentRefs.length > 0 ? (
+            <Pressable
+              onPress={(e) => {
+                e.stopPropagation?.();
+                onToggleExpand(workspaceRef.key);
+              }}
+              style={{
+                flexDirection: "row",
+                alignItems: "center",
+                gap: 3.5,
+                paddingHorizontal: 6,
+                paddingVertical: 2,
+                borderRadius: 99,
+                backgroundColor: isExpanded
+                  ? withAlpha(theme.colors.foreground, 0.1, chipBg)
+                  : chipBg,
+                flexShrink: 0,
+              }}
+            >
+              {agentRefs.slice(0, 4).map((aRef) => (
+                <AgentDot key={aRef.key} agentRef={aRef} theme={theme} />
+              ))}
+              {agentRefs.length > 1 ? (
+                <Text
+                  style={{
+                    fontSize: appearance.metaFontSize - 0.5,
+                    fontFamily: appearance.fontFamily,
+                    color: theme.colors.foregroundMuted,
+                    opacity: appearance.metaOpacity,
+                  }}
+                >
+                  {agentRefs.length}
+                </Text>
+              ) : null}
+              <Icon
+                name={isExpanded ? "ChevronDown" : "ChevronRight"}
+                size={10}
+                color={theme.colors.foregroundMuted}
+              />
+            </Pressable>
+          ) : null}
+        </View>
+      </Pressable>
+
+      {/* Local expanded Agent sub-rows */}
+      {isExpanded && agentRefs.length > 0 ? (
+        <View style={{ paddingVertical: 2 }}>
+          {agentRefs.map((aRef) => (
+            <AgentSubRow
+              key={aRef.key}
+              agentRef={aRef}
+              isActive={activeAgentKey === aRef.key}
+              nowMs={nowMs}
+              theme={theme}
+              appearance={appearance}
+              onSelect={onOpenAgent}
+            />
+          ))}
+        </View>
+      ) : null}
+    </View>
+  );
+});
+
+interface EditWorkspaceModalProps {
+  workspace: PluginWorkspaceSnapshot | null;
+  availableLabels: readonly string[];
+  theme: PluginTheme;
+  appearance: ResolvedAppearance;
+  onClose: () => void;
+  onSave: (
+    ws: PluginWorkspaceSnapshot,
+    nextTitle: string | null,
+    nextLabels: readonly string[],
+  ) => Promise<void>;
+}
+
+function EditWorkspaceModal({
+  workspace,
+  availableLabels,
+  theme,
+  appearance,
+  onClose,
+  onSave,
+}: EditWorkspaceModalProps) {
+  const { t } = useTranslation(messages);
+  const [titleInput, setTitleInput] = useState("");
+  const [selectedLabels, setSelectedLabels] = useState<string[]>([]);
+  const [newLabelInput, setNewLabelInput] = useState("");
+  const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    if (workspace) {
+      setTitleInput(workspace.title ?? "");
+      setSelectedLabels([...workspace.labels]);
+      setNewLabelInput("");
+      setSaving(false);
+    }
+  }, [workspace]);
+
+  const allChoices = useMemo(() => {
+    const merged = new Set<string>([...availableLabels, ...selectedLabels]);
+    return [...merged].sort((a, b) => a.localeCompare(b));
+  }, [availableLabels, selectedLabels]);
+
+  const toggleLabel = (label: string) => {
+    setSelectedLabels((prev) =>
+      prev.includes(label) ? prev.filter((item) => item !== label) : [...prev, label],
+    );
+  };
+
+  const addNewLabel = () => {
+    const trimmed = newLabelInput.trim();
+    if (!trimmed) return;
+    if (!selectedLabels.includes(trimmed)) {
+      setSelectedLabels((prev) => [...prev, trimmed]);
+    }
+    setNewLabelInput("");
+  };
+
+  const handleSave = async () => {
+    if (!workspace || saving) return;
+    setSaving(true);
+    try {
+      const cleanedTitle = titleInput.trim();
+      await onSave(workspace, cleanedTitle.length > 0 ? cleanedTitle : null, selectedLabels);
+      onClose();
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <Modal
+      title={t("modalEditTitle")}
+      open={Boolean(workspace)}
+      onOpenChange={(open) => {
+        if (!open) onClose();
+      }}
+    >
+      <Modal.Content>
+        <View style={{ gap: 14 }}>
+          <View style={{ gap: 6 }}>
+            <Text
+              style={{
+                fontSize: 12,
+                fontWeight: "500",
+                fontFamily: appearance.fontFamily,
+                color: theme.colors.foreground,
+                opacity: 0.85,
+              }}
+            >
+              {t("titleFieldLabel")}
+            </Text>
+            <TextInput
+              value={titleInput}
+              onChangeText={setTitleInput}
+              placeholder={workspace?.name ?? t("titlePlaceholder")}
+              placeholderTextColor={theme.colors.foregroundMuted}
+              style={{
+                height: 36,
+                borderRadius: 8,
+                borderWidth: 1,
+                borderColor: theme.colors.border,
+                paddingHorizontal: 10,
+                fontSize: 13,
+                fontFamily: appearance.fontFamily,
+                color: theme.colors.foreground,
+                backgroundColor: theme.colors.surface1,
+              }}
+            />
+          </View>
+
+          <View style={{ gap: 8 }}>
+            <Text
+              style={{
+                fontSize: 12,
+                fontWeight: "500",
+                fontFamily: appearance.fontFamily,
+                color: theme.colors.foreground,
+                opacity: 0.85,
+              }}
+            >
+              {t("labelsFieldLabel")}
+            </Text>
+
+            {allChoices.length > 0 ? (
+              <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
+                {allChoices.map((lbl) => {
+                  const active = selectedLabels.includes(lbl);
+                  return (
+                    <Pressable
+                      key={lbl}
+                      onPress={() => toggleLabel(lbl)}
+                      style={{
+                        flexDirection: "row",
+                        alignItems: "center",
+                        gap: 4,
+                        paddingHorizontal: 9,
+                        paddingVertical: 4,
+                        borderRadius: 99,
+                        borderWidth: 1,
+                        borderColor: active ? theme.colors.foregroundMuted : theme.colors.border,
+                        backgroundColor: active
+                          ? withAlpha(theme.colors.foreground, 0.1, theme.colors.surface2)
+                          : "transparent",
+                      }}
+                    >
+                      {active ? (
+                        <Icon name="Check" size={11} color={theme.colors.foreground} />
+                      ) : null}
+                      <Text
+                        style={{
+                          fontSize: 12,
+                          fontFamily: appearance.fontFamily,
+                          color: active ? theme.colors.foreground : theme.colors.foregroundMuted,
+                          opacity: active ? 0.92 : 0.85,
+                        }}
+                      >
+                        {lbl}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
+            ) : null}
+
+            <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+              <TextInput
+                value={newLabelInput}
+                onChangeText={setNewLabelInput}
+                onSubmitEditing={addNewLabel}
+                placeholder={t("newLabelPlaceholder")}
+                placeholderTextColor={theme.colors.foregroundMuted}
+                style={{
+                  flex: 1,
+                  height: 34,
+                  borderRadius: 8,
+                  borderWidth: 1,
+                  borderColor: theme.colors.border,
+                  paddingHorizontal: 10,
+                  fontSize: 12.5,
+                  fontFamily: appearance.fontFamily,
+                  color: theme.colors.foreground,
+                  backgroundColor: theme.colors.surface1,
+                }}
+              />
+              <Pressable
+                onPress={addNewLabel}
+                style={{
+                  height: 34,
+                  paddingHorizontal: 12,
+                  borderRadius: 8,
+                  borderWidth: 1,
+                  borderColor: theme.colors.border,
+                  backgroundColor: theme.colors.surface2,
+                  alignItems: "center",
+                  justifyContent: "center",
+                }}
+              >
+                <Icon name="Plus" size={14} color={theme.colors.foreground} />
+              </Pressable>
+            </View>
+          </View>
+
+          <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: 8, marginTop: 4 }}>
+            <Pressable
+              onPress={onClose}
+              style={{
+                paddingHorizontal: 14,
+                paddingVertical: 8,
+                borderRadius: 8,
+                borderWidth: 1,
+                borderColor: theme.colors.border,
+              }}
+            >
+              <Text
+                style={{
+                  fontSize: 12.5,
+                  fontFamily: appearance.fontFamily,
+                  color: theme.colors.foregroundMuted,
+                }}
+              >
+                {t("cancel")}
+              </Text>
+            </Pressable>
+
+            <Pressable
+              disabled={saving}
+              onPress={() => {
+                void handleSave();
+              }}
+              style={{
+                paddingHorizontal: 16,
+                paddingVertical: 8,
+                borderRadius: 8,
+                backgroundColor: theme.colors.accent,
+                opacity: saving ? 0.6 : 1,
+              }}
+            >
+              <Text
+                style={{
+                  fontSize: 12.5,
+                  fontWeight: "600",
+                  fontFamily: appearance.fontFamily,
+                  color: theme.colors.accentForeground,
+                }}
+              >
+                {t("save")}
+              </Text>
+            </Pressable>
+          </View>
+        </View>
+      </Modal.Content>
+    </Modal>
+  );
+}
+
+interface FocusSidebarViewProps extends PluginSidebarViewProps {
+  onSelectDefault: () => void;
+}
+
+export function FocusSidebarView({
+  theme,
+  layout,
+  active,
+  navigation,
+  onSelectDefault,
+}: FocusSidebarViewProps) {
+  const { t } = useTranslation(messages);
+  const paseo = usePaseo();
+  const toast = useToast();
+  const hosts = useHosts();
+  const { values: appearanceSettingsValues } = useAppearanceSettingsState();
+  const timeBasis = appearanceSettingsValues.timeBasis;
+  const appearance = useMemo(
+    () => resolveAppearance(appearanceSettingsValues, theme),
+    [appearanceSettingsValues, theme],
+  );
+
+  const [query, setQuery] = useState("");
+  const [selectedHostId, setSelectedHostId] = useState<string | null>(null);
+  const [selectedLabel, setSelectedLabel] = useState<string | null>(null);
+  const [expandedKeys, setExpandedKeys] = useState<ReadonlySet<string>>(() => new Set());
+  const [collapsedBuckets, setCollapsedBuckets] = useState<ReadonlySet<WorkspaceBucketKey>>(
+    () => new Set<WorkspaceBucketKey>(["older"]),
+  );
+  const [editingWs, setEditingWs] = useState<PluginWorkspaceSnapshot | null>(null);
+  const [touchMenuWs, setTouchMenuWs] = useState<PluginWorkspaceSnapshot | null>(null);
+  const [bulkModalOpen, setBulkModalOpen] = useState(false);
+  const [appearanceModalOpen, setAppearanceModalOpen] = useState(false);
+  const [bulkBusy, setBulkBusy] = useState(false);
+  const [nowMs, setNowMs] = useState(() => Date.now());
+
+  useEffect(() => {
+    const timer = setInterval(() => setNowMs(Date.now()), 60_000);
+    return () => clearInterval(timer);
+  }, []);
+
+  const hostLabelById = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const h of hosts) {
+      map.set(h.serverId, h.label || h.serverId);
+    }
+    return map;
+  }, [hosts]);
+
+  useEffect(() => {
+    if (selectedHostId && !hostLabelById.has(selectedHostId)) {
+      setSelectedHostId(null);
+    }
+  }, [selectedHostId, hostLabelById]);
+
+  const normalizedQuery = query.trim().toLowerCase();
+
+  const labelGroupsQuery = useMemo(
+    () => ({
+      ...(selectedHostId ? { hosts: [selectedHostId] } : {}),
+      where: (ws: PluginWorkspaceSnapshot) =>
+        !ws.background && !ws.archivingAt && ws.labels.length > 0,
+      groupBy: (ws: PluginWorkspaceSnapshot) => ws.labels,
+    }),
+    [selectedHostId],
+  );
+  const labelGroups = useWorkspaces(labelGroupsQuery);
+
+  const availableLabels = useMemo(
+    () => labelGroups.map((g) => g.key).sort((a, b) => a.localeCompare(b)),
+    [labelGroups],
+  );
+
+  useEffect(() => {
+    if (selectedLabel && !availableLabels.includes(selectedLabel)) {
+      setSelectedLabel(null);
+    }
+  }, [selectedLabel, availableLabels]);
+
+  const bucketQuery = useMemo(
+    () => ({
+      ...(selectedHostId ? { hosts: [selectedHostId] } : {}),
+      where: (ws: PluginWorkspaceSnapshot) => {
+        if (ws.background || ws.archivingAt) return false;
+        if (selectedLabel && !ws.labels.includes(selectedLabel)) return false;
+        if (normalizedQuery) {
+          const hostLabel = hostLabelById.get(ws.hostId) ?? ws.hostId;
+          if (!matchesWorkspaceQuery(ws, hostLabel, normalizedQuery)) return false;
+        }
+        return true;
+      },
+      orderBy: (a: PluginWorkspaceSnapshot, b: PluginWorkspaceSnapshot) =>
+        compareWorkspaces(a, b, timeBasis),
+      groupBy: (ws: PluginWorkspaceSnapshot) =>
+        classifyWorkspaceBucket(ws, nowMs, timeBasis),
+    }),
+    [selectedHostId, selectedLabel, normalizedQuery, hostLabelById, nowMs, timeBasis],
+  );
+  const bucketGroups = useWorkspaces(bucketQuery);
+
+  const bucketsByKey = useMemo(() => {
+    const map = new Map<WorkspaceBucketKey, readonly WorkspaceRef[]>();
+    for (const g of bucketGroups) {
+      map.set(g.key as WorkspaceBucketKey, g.items);
+    }
+    return map;
+  }, [bucketGroups]);
+
+  const older30dQuery = useMemo(
+    () => ({
+      ...(selectedHostId ? { hosts: [selectedHostId] } : {}),
+      where: (ws: PluginWorkspaceSnapshot) =>
+        !ws.background &&
+        !ws.archivingAt &&
+        !ws.pinnedAt &&
+        !isLiveIndicator(ws.indicator) &&
+        classifyWorkspaceBucket(ws, nowMs, timeBasis) === "older" &&
+        isOlderThanDays(ws, nowMs, 30, timeBasis),
+    }),
+    [selectedHostId, nowMs, timeBasis],
+  );
+  const older30dRefs = useWorkspaces(older30dQuery);
+  const olderAllRefs = bucketsByKey.get("older") ?? [];
+
+  const handleToggleExpand = useCallback((key: string) => {
+    setExpandedKeys((prev) => {
+      const next = new Set(prev);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
+  }, []);
+
+  const handleToggleBucket = useCallback((bucket: WorkspaceBucketKey) => {
+    setCollapsedBuckets((prev) => {
+      const next = new Set(prev);
+      if (next.has(bucket)) next.delete(bucket);
+      else next.add(bucket);
+      return next;
+    });
+  }, []);
+
+  const handleTogglePin = useCallback(
+    async (ws: PluginWorkspaceSnapshot) => {
+      try {
+        const nextPinned = !ws.pinnedAt;
+        await paseo.workspaces.ref(ws.ref).setPinned(nextPinned);
+        toast.show(nextPinned ? t("toastPinned") : t("toastUnpinned"), {
+          variant: "success",
+        });
+      } catch (err) {
+        toast.error(t("toastError", { error: getErrorMessage(err) }));
+      }
+    },
+    [paseo, toast, t],
+  );
+
+  const handleArchive = useCallback(
+    async (ws: PluginWorkspaceSnapshot) => {
+      try {
+        await paseo.workspaces.ref(ws.ref).archive();
+        toast.show(t("toastArchived"), { variant: "info" });
+      } catch (err) {
+        toast.error(t("toastError", { error: getErrorMessage(err) }));
+      }
+    },
+    [paseo, toast, t],
+  );
+
+  const handleSaveEdit = useCallback(
+    async (
+      ws: PluginWorkspaceSnapshot,
+      nextTitle: string | null,
+      nextLabels: readonly string[],
+    ) => {
+      try {
+        const handle = paseo.workspaces.ref(ws.ref);
+        const currentTitle = ws.title?.trim() || null;
+        if (nextTitle !== currentTitle) {
+          await handle.setTitle(nextTitle);
+        }
+
+        const prevSet = new Set(ws.labels);
+        const nextSet = new Set(nextLabels);
+        for (const lbl of nextSet) {
+          if (!prevSet.has(lbl)) {
+            await handle.setLabel(lbl, { assigned: true });
+          }
+        }
+        for (const lbl of prevSet) {
+          if (!nextSet.has(lbl)) {
+            await handle.setLabel(lbl, { assigned: false });
+          }
+        }
+
+        toast.show(t("toastSaved"), { variant: "success" });
+      } catch (err) {
+        toast.error(t("toastError", { error: getErrorMessage(err) }));
+      }
+    },
+    [paseo, toast, t],
+  );
+
+  const handleBulkArchive = useCallback(
+    async (refs: readonly WorkspaceRef[]) => {
+      if (bulkBusy || refs.length === 0) return;
+      setBulkBusy(true);
+      let archivedCount = 0;
+      try {
+        for (const ref of refs) {
+          try {
+            await paseo.workspaces.ref(ref).archive();
+            archivedCount += 1;
+          } catch {
+            // Continue archiving remaining items
+          }
+        }
+        toast.show(t("toastBulkArchived", { count: archivedCount }), {
+          variant: "success",
+        });
+        setBulkModalOpen(false);
+      } finally {
+        setBulkBusy(false);
+      }
+    },
+    [bulkBusy, paseo, toast, t],
+  );
+
+  const sectionTitle = (key: WorkspaceBucketKey): string => {
+    switch (key) {
+      case "live":
+        return t("secLive");
+      case "pinned":
+        return t("secPinned");
+      case "today":
+        return t("secToday");
+      case "week":
+        return t("secWeek");
+      case "older":
+        return t("secOlder");
+    }
+  };
+
+  const showHostChip = hosts.length > 1 || selectedHostId !== null;
+  const hasFilters = Boolean(normalizedQuery || selectedHostId || selectedLabel);
+  const totalVisible = BUCKET_ORDER.reduce(
+    (sum, key) => sum + (bucketsByKey.get(key)?.length ?? 0),
+    0,
+  );
+
+  const softSurface = withAlpha(theme.colors.foreground, 0.04, theme.colors.surface1);
+  const softBorder = withAlpha(theme.colors.foreground, 0.09, theme.colors.border);
+
+  const pillStyle = (selected: boolean): ViewStyle => ({
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 99,
+    borderWidth: 1,
+    borderColor: selected ? withAlpha(theme.colors.foreground, 0.22, theme.colors.border) : softBorder,
+    backgroundColor: selected
+      ? withAlpha(theme.colors.foreground, 0.1, theme.colors.surface2)
+      : "transparent",
+    flexShrink: 0,
+  });
+
+  return (
+    <View style={{ flex: 1, minHeight: 0, backgroundColor: "transparent" }}>
+      {/* Top soft filter bar */}
+      <View
+        style={{
+          paddingHorizontal: 10,
+          paddingTop: 8,
+          paddingBottom: 8,
+          borderBottomWidth: 1,
+          borderBottomColor: softBorder,
+          gap: 7,
+        }}
+      >
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+          <View
+            style={{
+              flex: 1,
+              flexDirection: "row",
+              alignItems: "center",
+              height: 30,
+              borderRadius: 7,
+              borderWidth: 1,
+              borderColor: softBorder,
+              backgroundColor: softSurface,
+              paddingHorizontal: 8,
+              gap: 6,
+            }}
+          >
+            <Icon name="Search" size={12.5} color={theme.colors.foregroundMuted} />
+            <TextInput
+              value={query}
+              onChangeText={setQuery}
+              placeholder={t("searchPlaceholder")}
+              placeholderTextColor={theme.colors.foregroundMuted}
+              style={{
+                flex: 1,
+                fontSize: appearance.metaFontSize + 0.5,
+                fontFamily: appearance.fontFamily,
+                color: theme.colors.foreground,
+                opacity: appearance.titleActiveOpacity,
+                paddingVertical: 0,
+              }}
+            />
+            {query ? (
+              <Pressable onPress={() => setQuery("")} style={{ padding: 2 }}>
+                <Icon name="X" size={11.5} color={theme.colors.foregroundMuted} />
+              </Pressable>
+            ) : null}
+          </View>
+
+          <Pressable
+            accessibilityLabel={t("appearanceButton")}
+            onPress={() => setAppearanceModalOpen(true)}
+            style={{
+              height: 30,
+              width: 30,
+              borderRadius: 7,
+              borderWidth: 1,
+              borderColor: softBorder,
+              backgroundColor: softSurface,
+              alignItems: "center",
+              justifyContent: "center",
+            }}
+          >
+            <Icon name="SlidersHorizontal" size={13} color={theme.colors.foregroundMuted} />
+          </Pressable>
+
+          <Pressable
+            accessibilityLabel={t("sidebarSwitchToDefault")}
+            onPress={onSelectDefault}
+            style={{
+              height: 30,
+              width: 30,
+              borderRadius: 7,
+              borderWidth: 1,
+              borderColor: softBorder,
+              backgroundColor: softSurface,
+              alignItems: "center",
+              justifyContent: "center",
+            }}
+          >
+            <Icon name="PanelLeft" size={13} color={theme.colors.foregroundMuted} />
+          </Pressable>
+        </View>
+
+        {/* Host filter pills: wrap cleanly and scroll vertically when overflowing */}
+        {hosts.length > 1 ? (
+          <ScrollView
+            nestedScrollEnabled
+            style={{ maxHeight: 62 }}
+            showsVerticalScrollIndicator={false}
+          >
+            <View
+              style={{
+                flexDirection: "row",
+                flexWrap: "wrap",
+                alignItems: "center",
+                gap: 5,
+              }}
+            >
+              <Pressable
+                onPress={() => setSelectedHostId(null)}
+                style={pillStyle(selectedHostId === null)}
+              >
+                <Text
+                  style={{
+                    fontSize: appearance.metaFontSize,
+                    fontFamily: appearance.fontFamily,
+                    fontWeight: selectedHostId === null ? "500" : "400",
+                    color:
+                      selectedHostId === null
+                        ? theme.colors.foreground
+                        : theme.colors.foregroundMuted,
+                    opacity:
+                      selectedHostId === null
+                        ? appearance.titleActiveOpacity
+                        : appearance.metaOpacity,
+                  }}
+                >
+                  {t("allHosts")}
+                </Text>
+              </Pressable>
+              {hosts.map((host) => {
+                const selected = selectedHostId === host.serverId;
+                const onlineColor =
+                  host.status === "online"
+                    ? theme.colors.statusSuccess
+                    : host.status === "error"
+                      ? theme.colors.statusDanger
+                      : theme.colors.foregroundMuted;
+                return (
+                  <Pressable
+                    key={host.serverId}
+                    onPress={() => setSelectedHostId(selected ? null : host.serverId)}
+                    style={pillStyle(selected)}
+                  >
+                    <View
+                      style={{
+                        width: 5,
+                        height: 5,
+                        borderRadius: 99,
+                        backgroundColor: onlineColor,
+                        opacity: 0.85,
+                      }}
+                    />
+                    <Text
+                      numberOfLines={1}
+                      style={{
+                        fontSize: appearance.metaFontSize,
+                        fontFamily: appearance.fontFamily,
+                        fontWeight: selected ? "500" : "400",
+                        color: selected
+                          ? theme.colors.foreground
+                          : theme.colors.foregroundMuted,
+                        opacity: selected
+                          ? appearance.titleActiveOpacity
+                          : appearance.metaOpacity,
+                      }}
+                    >
+                      {host.label || host.serverId}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+          </ScrollView>
+        ) : null}
+
+        {/* Label filter pills: wrap cleanly and scroll vertically when overflowing */}
+        {availableLabels.length > 0 ? (
+          <ScrollView
+            nestedScrollEnabled
+            style={{ maxHeight: 58 }}
+            showsVerticalScrollIndicator={false}
+          >
+            <View
+              style={{
+                flexDirection: "row",
+                flexWrap: "wrap",
+                alignItems: "center",
+                gap: 5,
+              }}
+            >
+              <Pressable
+                onPress={() => setSelectedLabel(null)}
+                style={pillStyle(selectedLabel === null)}
+              >
+                <Text
+                  style={{
+                    fontSize: appearance.metaFontSize,
+                    fontFamily: appearance.fontFamily,
+                    fontWeight: selectedLabel === null ? "500" : "400",
+                    color:
+                      selectedLabel === null
+                        ? theme.colors.foreground
+                        : theme.colors.foregroundMuted,
+                    opacity:
+                      selectedLabel === null
+                        ? appearance.titleActiveOpacity
+                        : appearance.metaOpacity,
+                  }}
+                >
+                  {t("allLabels")}
+                </Text>
+              </Pressable>
+              {availableLabels.map((lbl) => {
+                const selected = selectedLabel === lbl;
+                return (
+                  <Pressable
+                    key={lbl}
+                    onPress={() => setSelectedLabel(selected ? null : lbl)}
+                    style={pillStyle(selected)}
+                  >
+                    <Text
+                      style={{
+                        fontSize: appearance.metaFontSize,
+                        fontFamily: appearance.fontFamily,
+                        fontWeight: selected ? "500" : "400",
+                        color: selected
+                          ? theme.colors.foreground
+                          : theme.colors.foregroundMuted,
+                        opacity: selected
+                          ? appearance.titleActiveOpacity
+                          : appearance.metaOpacity,
+                      }}
+                    >
+                      {lbl}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+          </ScrollView>
+        ) : null}
+      </View>
+
+      {/* Main four-tier scrollable list */}
+      <ScrollView
+        style={{ flex: 1 }}
+        contentContainerStyle={{ paddingTop: 6, paddingBottom: 18 }}
+      >
+        {totalVisible === 0 ? (
+          <View style={{ padding: 24, alignItems: "center" }}>
+            <Text
+              style={{
+                fontSize: appearance.metaFontSize + 0.5,
+                fontFamily: appearance.fontFamily,
+                color: theme.colors.foregroundMuted,
+                opacity: appearance.metaOpacity,
+              }}
+            >
+              {hasFilters ? t("emptyFiltered") : t("emptyAll")}
+            </Text>
+          </View>
+        ) : (
+          BUCKET_ORDER.map((bucketKey) => {
+            const refs = bucketsByKey.get(bucketKey);
+            if (!refs || refs.length === 0) return null;
+
+            const isCollapsed =
+              !normalizedQuery && collapsedBuckets.has(bucketKey);
+
+            return (
+              <View key={bucketKey} style={{ marginBottom: 8 }}>
+                <Pressable
+                  onPress={() => handleToggleBucket(bucketKey)}
+                  style={{
+                    flexDirection: "row",
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                    paddingHorizontal: 12,
+                    paddingVertical: 5,
+                  }}
+                >
+                  <View style={{ flexDirection: "row", alignItems: "center", gap: 5 }}>
+                    <Icon
+                      name={isCollapsed ? "ChevronRight" : "ChevronDown"}
+                      size={11}
+                      color={theme.colors.foregroundMuted}
+                    />
+                    <Text
+                      style={{
+                        fontSize: appearance.sectionFontSize,
+                        fontWeight: "500",
+                        fontFamily: appearance.fontFamily,
+                        color: theme.colors.foregroundMuted,
+                        opacity: appearance.sectionOpacity,
+                        letterSpacing: 0.2,
+                      }}
+                    >
+                      {sectionTitle(bucketKey)} · {refs.length}
+                    </Text>
+                  </View>
+
+                  {bucketKey === "older" && refs.length > 0 ? (
+                    <Pressable
+                      onPress={(e) => {
+                        e.stopPropagation?.();
+                        setBulkModalOpen(true);
+                      }}
+                      style={{
+                        paddingHorizontal: 6,
+                        paddingVertical: 2,
+                        borderRadius: 5,
+                        borderWidth: 1,
+                        borderColor: softBorder,
+                      }}
+                    >
+                      <Text
+                        style={{
+                          fontSize: appearance.sectionFontSize - 0.5,
+                          fontFamily: appearance.fontFamily,
+                          color: theme.colors.foregroundMuted,
+                          opacity: appearance.metaOpacity,
+                        }}
+                      >
+                        {t("bulkArchive")}
+                      </Text>
+                    </Pressable>
+                  ) : null}
+                </Pressable>
+
+                {!isCollapsed
+                  ? refs.map((ref) => (
+                      <WorkspaceRow
+                        key={ref.key}
+                        workspaceRef={ref}
+                        hostLabel={hostLabelById.get(ref.hostId) ?? ref.hostId}
+                        showHostChip={showHostChip}
+                        isActive={active.workspace?.key === ref.key}
+                        activeAgentKey={active.agent?.key ?? null}
+                        isExpanded={expandedKeys.has(ref.key)}
+                        isCompactLayout={layout.compact}
+                        nowMs={nowMs}
+                        timeBasis={timeBasis}
+                        theme={theme}
+                        appearance={appearance}
+                        onToggleExpand={handleToggleExpand}
+                        onOpenWorkspace={navigation.openWorkspace}
+                        onOpenAgent={navigation.openAgent}
+                        onTogglePin={(ws) => {
+                          void handleTogglePin(ws);
+                        }}
+                        onEditWorkspace={setEditingWs}
+                        onArchiveWorkspace={(ws) => {
+                          void handleArchive(ws);
+                        }}
+                        onOpenTouchActions={setTouchMenuWs}
+                      />
+                    ))
+                  : null}
+              </View>
+            );
+          })
+        )}
+      </ScrollView>
+
+      {/* Quick Appearance & Font Settings Modal */}
+      <Modal
+        title={t("appearanceButton")}
+        open={appearanceModalOpen}
+        onOpenChange={setAppearanceModalOpen}
+      >
+        <Modal.Content>
+          <AppearanceSettingsControls theme={theme} />
+        </Modal.Content>
+      </Modal>
+
+      {/* Rename & Labels Modal */}
+      <EditWorkspaceModal
+        workspace={editingWs}
+        availableLabels={availableLabels}
+        theme={theme}
+        appearance={appearance}
+        onClose={() => setEditingWs(null)}
+        onSave={handleSaveEdit}
+      />
+
+      {/* Touch / Mobile Action Modal */}
+      <Modal
+        title={touchMenuWs ? getWorkspaceDisplayTitle(touchMenuWs) : t("moreActions")}
+        open={Boolean(touchMenuWs)}
+        onOpenChange={(open) => {
+          if (!open) setTouchMenuWs(null);
+        }}
+      >
+        <Modal.Content>
+          {touchMenuWs ? (
+            <View style={{ gap: 8 }}>
+              <Pressable
+                onPress={() => {
+                  const target = touchMenuWs;
+                  setTouchMenuWs(null);
+                  void handleTogglePin(target);
+                }}
+                style={{
+                  flexDirection: "row",
+                  alignItems: "center",
+                  gap: 10,
+                  padding: 12,
+                  borderRadius: 8,
+                  backgroundColor: theme.colors.surface1,
+                }}
+              >
+                <Icon
+                  name={touchMenuWs.pinnedAt ? "PinOff" : "Pin"}
+                  size={15}
+                  color={theme.colors.foreground}
+                />
+                <Text
+                  style={{
+                    fontSize: 13.5,
+                    fontFamily: appearance.fontFamily,
+                    color: theme.colors.foreground,
+                  }}
+                >
+                  {touchMenuWs.pinnedAt ? t("unpin") : t("pin")}
+                </Text>
+              </Pressable>
+
+              <Pressable
+                onPress={() => {
+                  const target = touchMenuWs;
+                  setTouchMenuWs(null);
+                  setEditingWs(target);
+                }}
+                style={{
+                  flexDirection: "row",
+                  alignItems: "center",
+                  gap: 10,
+                  padding: 12,
+                  borderRadius: 8,
+                  backgroundColor: theme.colors.surface1,
+                }}
+              >
+                <Icon name="Pencil" size={15} color={theme.colors.foreground} />
+                <Text
+                  style={{
+                    fontSize: 13.5,
+                    fontFamily: appearance.fontFamily,
+                    color: theme.colors.foreground,
+                  }}
+                >
+                  {t("edit")}
+                </Text>
+              </Pressable>
+
+              <Pressable
+                onPress={() => {
+                  const target = touchMenuWs;
+                  setTouchMenuWs(null);
+                  void handleArchive(target);
+                }}
+                style={{
+                  flexDirection: "row",
+                  alignItems: "center",
+                  gap: 10,
+                  padding: 12,
+                  borderRadius: 8,
+                  backgroundColor: withAlpha(theme.colors.statusDanger, 0.12, theme.colors.surface1),
+                }}
+              >
+                <Icon name="Archive" size={15} color={theme.colors.statusDanger} />
+                <Text
+                  style={{
+                    fontSize: 13.5,
+                    fontFamily: appearance.fontFamily,
+                    fontWeight: "600",
+                    color: theme.colors.statusDanger,
+                  }}
+                >
+                  {t("archive")}
+                </Text>
+              </Pressable>
+            </View>
+          ) : null}
+        </Modal.Content>
+      </Modal>
+
+      {/* Bulk Archive Modal */}
+      <Modal
+        title={t("bulkModalTitle")}
+        open={bulkModalOpen}
+        onOpenChange={(open) => {
+          if (!open && !bulkBusy) setBulkModalOpen(false);
+        }}
+      >
+        <Modal.Content>
+          <View style={{ gap: 12 }}>
+            <Text
+              style={{
+                fontSize: 12.5,
+                lineHeight: 18,
+                fontFamily: appearance.fontFamily,
+                color: theme.colors.foregroundMuted,
+              }}
+            >
+              {t("bulkModalDesc")}
+            </Text>
+
+            {older30dRefs.length > 0 ? (
+              <Pressable
+                disabled={bulkBusy}
+                onPress={() => {
+                  void handleBulkArchive(older30dRefs);
+                }}
+                style={{
+                  paddingVertical: 10,
+                  paddingHorizontal: 14,
+                  borderRadius: 8,
+                  backgroundColor: theme.colors.accent,
+                  alignItems: "center",
+                  opacity: bulkBusy ? 0.6 : 1,
+                }}
+              >
+                <Text
+                  style={{
+                    fontSize: 13,
+                    fontWeight: "600",
+                    fontFamily: appearance.fontFamily,
+                    color: theme.colors.accentForeground,
+                  }}
+                >
+                  {bulkBusy
+                    ? t("archiving")
+                    : t("bulkArchive30d", { count: older30dRefs.length })}
+                </Text>
+              </Pressable>
+            ) : null}
+
+            <Pressable
+              disabled={bulkBusy || olderAllRefs.length === 0}
+              onPress={() => {
+                void handleBulkArchive(olderAllRefs);
+              }}
+              style={{
+                paddingVertical: 10,
+                paddingHorizontal: 14,
+                borderRadius: 8,
+                borderWidth: 1,
+                borderColor: withAlpha(theme.colors.statusDanger, 0.5, theme.colors.border),
+                backgroundColor: withAlpha(theme.colors.statusDanger, 0.1, "transparent"),
+                alignItems: "center",
+                opacity: bulkBusy || olderAllRefs.length === 0 ? 0.5 : 1,
+              }}
+            >
+              <Text
+                style={{
+                  fontSize: 13,
+                  fontWeight: "600",
+                  fontFamily: appearance.fontFamily,
+                  color: theme.colors.statusDanger,
+                }}
+              >
+                {bulkBusy
+                  ? t("archiving")
+                  : t("bulkArchiveAllOlder", { count: olderAllRefs.length })}
+              </Text>
+            </Pressable>
+
+            <Pressable
+              disabled={bulkBusy}
+              onPress={() => setBulkModalOpen(false)}
+              style={{
+                paddingVertical: 8,
+                alignItems: "center",
+              }}
+            >
+              <Text
+                style={{
+                  fontSize: 12.5,
+                  fontFamily: appearance.fontFamily,
+                  color: theme.colors.foregroundMuted,
+                }}
+              >
+                {t("cancel")}
+              </Text>
+            </Pressable>
+          </View>
+        </Modal.Content>
+      </Modal>
+    </View>
+  );
+}

@@ -1,0 +1,49 @@
+import { defineSettings } from "@getpaseo/plugin";
+import { z } from "zod";
+
+export const DENSITY_VALUES = ["compact", "comfortable", "spacious"] as const;
+export type SidebarDensity = (typeof DENSITY_VALUES)[number];
+
+export const FONT_PRESET_VALUES = ["paseo", "system", "mono", "custom"] as const;
+export type SidebarFontPreset = (typeof FONT_PRESET_VALUES)[number];
+
+export const FONT_SIZE_VALUES = ["auto", "12", "13", "14", "15", "16"] as const;
+export type SidebarFontSizeOption = (typeof FONT_SIZE_VALUES)[number];
+
+export const TEXT_TONE_VALUES = ["softer", "native", "crisp"] as const;
+export type SidebarTextTone = (typeof TEXT_TONE_VALUES)[number];
+
+export const LABEL_STYLE_VALUES = ["neutral", "tinted"] as const;
+export type SidebarLabelStyle = (typeof LABEL_STYLE_VALUES)[number];
+
+export const TIME_BASIS_VALUES = ["lastPrompt", "created", "status"] as const;
+export type SidebarTimeBasis = (typeof TIME_BASIS_VALUES)[number];
+
+export const appearanceSettingsSchema = z.object({
+  density: z.enum(DENSITY_VALUES).catch("comfortable").default("comfortable"),
+  fontPreset: z.enum(FONT_PRESET_VALUES).catch("paseo").default("paseo"),
+  customFont: z.string().max(160).catch("").default(""),
+  fontSize: z.enum(FONT_SIZE_VALUES).catch("auto").default("auto"),
+  textTone: z.enum(TEXT_TONE_VALUES).catch("native").default("native"),
+  labelStyle: z.enum(LABEL_STYLE_VALUES).catch("neutral").default("neutral"),
+  timeBasis: z.enum(TIME_BASIS_VALUES).catch("lastPrompt").default("lastPrompt"),
+});
+
+export type AppearanceSettings = z.infer<typeof appearanceSettingsSchema>;
+
+export const DEFAULT_APPEARANCE_SETTINGS: AppearanceSettings = {
+  density: "comfortable",
+  fontPreset: "paseo",
+  customFont: "",
+  fontSize: "auto",
+  textTone: "native",
+  labelStyle: "neutral",
+  timeBasis: "lastPrompt",
+};
+
+export const appearanceSettings = defineSettings({
+  id: "appearance",
+  scope: "host",
+  version: 1,
+  schema: appearanceSettingsSchema,
+});

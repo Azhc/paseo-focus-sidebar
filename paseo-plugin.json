@@ -1,0 +1,16 @@
+{
+  "id": "focus-sidebar",
+  "name": "Focus Sidebar",
+  "author": "Azhc",
+  "description": "Cross-host focus workspace sidebar with soft native styling, two-line rows, live/pinned/time buckets, inline Agent expansion, quick archive, and customizable typography.",
+  "translations": {
+    "zh-CN": {
+      "name": "焦点工作树 (Focus Sidebar)",
+      "description": "跨主机高密度工作区侧边栏：柔和原版配色、紧凑双行、需关注/置顶/时间分桶、Agent 点阵展开、快捷归档与字体外观自定义。"
+    }
+  },
+  "media": [],
+  "requirements": {
+    "paseo": ">=0.21.5"
+  }
+}
