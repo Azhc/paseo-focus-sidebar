@@ -1,9 +1,9 @@
 {
   "name": "paseo-focus-sidebar",
   "private": true,
-  "version": "0.1.0",
+  "version": "0.2.0",
   "license": "Apache-2.0",
-  "description": "Cross-host focus workspace sidebar for Paseo with live status priority, manual pinning, time buckets, inline Agent dot-matrix expansion, quick rename/labels/archive, and customizable typography.",
+  "description": "Cross-host focus workspace sidebar for Paseo with Paseo-native By Time / By Project switching, quick + New Workspace project picker, live status priority, manual pinning, inline Agent expansion, quick archive, and customizable typography.",
   "files": [
     "LICENSE",
     "paseo-plugin.json",

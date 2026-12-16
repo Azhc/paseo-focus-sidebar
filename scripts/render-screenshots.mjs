@@ -59,6 +59,9 @@ fs.mkdirSync(OUT_DIR, { recursive: true });
 // Minimal crisp Lucide-style SVGs matching Focus Sidebar's actual icons
 const ICONS = {
   search: `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>`,
+  plus: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/><path d="M12 5v14"/></svg>`,
+  clock: `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>`,
+  folder: `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></svg>`,
   sliders: `<svg width="13.5" height="13.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="21" x2="14" y1="4" y2="4"/><line x1="10" x2="3" y1="4" y2="4"/><line x1="21" x2="12" y1="12" y2="12"/><line x1="8" x2="3" y1="12" y2="12"/><line x1="21" x2="16" y1="20" y2="20"/><line x1="12" x2="3" y1="20" y2="20"/><line x1="14" x2="14" y1="2" y2="6"/><line x1="8" x2="8" y1="10" y2="14"/><line x1="16" x2="16" y1="18" y2="22"/></svg>`,
   panelLeft: `<svg width="13.5" height="13.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M9 3v18"/></svg>`,
   chevDown: `<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>`,
@@ -167,6 +170,33 @@ const BASE_CSS = `
     opacity: 0.85;
   }
   .host-dot.idle { background: #8b929e; opacity: 0.5; }
+  .seg-track {
+    display: flex;
+    align-items: center;
+    background: #1d2027;
+    border-radius: 8px;
+    padding: 2px;
+    gap: 2px;
+  }
+  .seg-item {
+    flex: 1;
+    height: 26px;
+    border-radius: 6px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+    font-size: 11.5px;
+    color: rgba(154,162,175,0.82);
+    border: 1px solid transparent;
+  }
+  .seg-item.active {
+    background: #111317;
+    border-color: rgba(255,255,255,0.1);
+    color: rgba(230,232,236,0.95);
+    font-weight: 500;
+    box-shadow: 0 1px 2px rgba(0,0,0,0.28);
+  }
   .scroll-body {
     flex: 1;
     padding: 8px 0 12px;
@@ -356,6 +386,8 @@ function renderSidebarHtml(locale) {
         search: "过滤标题 / 项目 / 标签...",
         allHosts: "全部主机",
         allLabels: "全部标签",
+        byTime: "按时间",
+        byProject: "按项目",
         labels: ["发版", "性能", "前端"],
         secLive: "需关注 / 进行中",
         secPinned: "置顶工作台",
@@ -381,6 +413,8 @@ function renderSidebarHtml(locale) {
         search: "Filter title, project, label...",
         allHosts: "All hosts",
         allLabels: "All",
+        byTime: "By Time",
+        byProject: "By Project",
         labels: ["release", "perf", "frontend"],
         secLive: "Live / Attention",
         secPinned: "Pinned",
@@ -439,6 +473,7 @@ function renderSidebarHtml(locale) {
       <div class="topbar">
         <div class="search-row">
           <div class="search-box">${ICONS.search}<span>${t.search}</span></div>
+          <div class="top-btn">${ICONS.plus}</div>
           <div class="top-btn">${ICONS.sliders}</div>
           <div class="top-btn">${ICONS.panelLeft}</div>
         </div>
@@ -451,6 +486,10 @@ function renderSidebarHtml(locale) {
         <div class="pill-row">
           <span class="pill active">${t.allLabels}</span>
           ${t.labels.map((l) => `<span class="pill">${l}</span>`).join("")}
+        </div>
+        <div class="seg-track">
+          <div class="seg-item active">${ICONS.clock}<span>${t.byTime}</span></div>
+          <div class="seg-item">${ICONS.folder}<span>${t.byProject}</span></div>
         </div>
       </div>
 
@@ -651,8 +690,8 @@ function capture(tmpDir, html, outFile, width, height) {
 
 const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "paseo-focus-sidebar-shots-"));
 try {
-  capture(tmpDir, renderSidebarHtml("en"), path.join(OUT_DIR, "screenshot-en.png"), 460, 855);
-  capture(tmpDir, renderSidebarHtml("zh-CN"), path.join(OUT_DIR, "screenshot-zh-CN.png"), 460, 855);
+  capture(tmpDir, renderSidebarHtml("en"), path.join(OUT_DIR, "screenshot-en.png"), 460, 895);
+  capture(tmpDir, renderSidebarHtml("zh-CN"), path.join(OUT_DIR, "screenshot-zh-CN.png"), 460, 895);
   capture(tmpDir, renderSettingsHtml("en"), path.join(OUT_DIR, "screenshot-settings-en.png"), 580, 710);
   capture(tmpDir, renderSettingsHtml("zh-CN"), path.join(OUT_DIR, "screenshot-settings-zh-CN.png"), 580, 710);
   console.log(`Generated 4 screenshots in ${OUT_DIR} using ${CHROME}`);

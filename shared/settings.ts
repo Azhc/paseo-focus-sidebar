@@ -19,6 +19,9 @@ export type SidebarLabelStyle = (typeof LABEL_STYLE_VALUES)[number];
 export const TIME_BASIS_VALUES = ["lastPrompt", "created", "status"] as const;
 export type SidebarTimeBasis = (typeof TIME_BASIS_VALUES)[number];
 
+export const GROUP_MODE_VALUES = ["time", "project"] as const;
+export type SidebarGroupMode = (typeof GROUP_MODE_VALUES)[number];
+
 export const appearanceSettingsSchema = z.object({
   density: z.enum(DENSITY_VALUES).catch("comfortable").default("comfortable"),
   fontPreset: z.enum(FONT_PRESET_VALUES).catch("paseo").default("paseo"),
@@ -27,6 +30,7 @@ export const appearanceSettingsSchema = z.object({
   textTone: z.enum(TEXT_TONE_VALUES).catch("native").default("native"),
   labelStyle: z.enum(LABEL_STYLE_VALUES).catch("neutral").default("neutral"),
   timeBasis: z.enum(TIME_BASIS_VALUES).catch("lastPrompt").default("lastPrompt"),
+  groupMode: z.enum(GROUP_MODE_VALUES).catch("time").default("time"),
 });
 
 export type AppearanceSettings = z.infer<typeof appearanceSettingsSchema>;
@@ -39,6 +43,7 @@ export const DEFAULT_APPEARANCE_SETTINGS: AppearanceSettings = {
   textTone: "native",
   labelStyle: "neutral",
   timeBasis: "lastPrompt",
+  groupMode: "time",
 };
 
 export const appearanceSettings = defineSettings({

@@ -1,6 +1,6 @@
 # Focus Sidebar for Paseo
 
-A high-density, cross-host focus workspace sidebar plugin for [Paseo](https://paseo.sh), designed for rapidly switching between 3–5 active tasks across multiple machines without losing visibility into live status or drowning in old workspaces.
+A high-density, cross-host focus workspace sidebar plugin for [Paseo](https://paseo.sh), designed for rapidly switching between 3–5 active tasks across multiple machines without losing visibility into live status, project navigation, or drowning in old workspaces.
 
 ![Focus Sidebar View](assets/screenshot-en.png)
 
@@ -8,11 +8,12 @@ A high-density, cross-host focus workspace sidebar plugin for [Paseo](https://pa
 
 ## Features
 
-- **Four-Tier Focus Layout**:
-  - **Live / Attention**: Automatically surfaces running, waiting, permission-pending, errored, and unread-finished workspaces.
-  - **Pinned**: Synced with Paseo's native workspace pinning for a stable top working set.
-  - **Today & Last 7 Days**: Time-bucketed by last prompt time (configurable) so recent work stays immediately accessible.
-  - **Older (Collapsed by Default)**: Keeps historical clutter folded into a single row (auto-expanded when searching), with a **Clean up** modal for batch-archiving unpinned idle workspaces (`> 30 days` or all `Older`).
+- **Paseo-Native By Time / By Project Switcher**:
+  - Switch seamlessly between **By Time** and **By Project** using a native Paseo-style segmented control (persisted in host settings), while **Live / Attention** and **Pinned** always stay anchored at the top.
+  - **By Time mode**: Organizes remaining workspaces into **Today**, **Last 7 Days**, and **Older** (collapsed by default and auto-expanded when searching), with a **Clean up** modal for batch-archiving unpinned idle workspaces (`> 30 days` or all `Older`).
+  - **By Project mode**: Groups remaining workspaces by project with native Paseo `ProjectIcon` headers, collapse toggles, and a per-project **`+`** button to launch a new workspace directly in that project.
+- **Quick `+` New Workspace Picker**:
+  - Click **`+`** in the top bar to search across all connected hosts' projects and open Paseo's native New Workspace screen pre-selected to any project (`navigation.openProject`).
 - **Compact Two-Line Rows Matching Paseo's Native Contrast**:
   - **Line 1**: Status indicator dot, single-line title, and relative time — hovering on desktop swaps to inline **Pin/Unpin**, **Rename & Labels**, and two-step safe **Archive** actions (with a touch action sheet on compact/mobile layouts).
   - **Line 2**: Host badge (when multiple hosts are connected), project name, custom group labels, and an interactive **Agent dot-matrix pill**.
@@ -55,7 +56,7 @@ paseo plugin add /path/to/paseo-focus-sidebar
 ## Privacy & Security
 
 - **Zero network requests, zero subprocesses, zero filesystem reads, zero runtime npm dependencies**.
-- Uses only Paseo's official client hooks (`useWorkspaces`, `useAgents`, `useHosts`), standard Paseo workspace actions (`setPinned`, `setTitle`, `setLabel`, `archive`), and Paseo-managed host settings (`appearance`).
+- Uses only Paseo's official client hooks (`useWorkspaces`, `useProjects`, `useAgents`, `useHosts`), standard Paseo workspace/navigation actions (`setPinned`, `setTitle`, `setLabel`, `archive`, `navigation.openProject`), and Paseo-managed host settings (`appearance`).
 
 ## Development
 

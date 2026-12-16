@@ -5,16 +5,26 @@ import {
   useAgents,
   useHosts,
   usePaseo,
+  useProject,
+  useProjects,
   useTranslation,
   useWorkspace,
   useWorkspaces,
   type AgentRef,
   type PluginSidebarViewProps,
+  type ProjectRef,
   type WorkspaceRef,
 } from "@getpaseo/plugin/client";
 import type { PluginTheme, PluginWorkspaceSnapshot } from "@getpaseo/plugin";
-import { Icon, Modal, ScrollView, TextInput, useToast } from "@getpaseo/plugin/client/ui";
-import type { SidebarTimeBasis } from "../shared/settings";
+import {
+  Icon,
+  Modal,
+  ProjectIcon,
+  ScrollView,
+  TextInput,
+  useToast,
+} from "@getpaseo/plugin/client/ui";
+import type { SidebarGroupMode, SidebarTimeBasis } from "../shared/settings";
 import { resolveAppearance, type ResolvedAppearance } from "./appearance";
 import { messages } from "./i18n";
 import {
@@ -197,6 +207,7 @@ interface WorkspaceRowProps {
   workspaceRef: WorkspaceRef;
   hostLabel: string;
   showHostChip: boolean;
+  hideProjectName?: boolean;
   isActive: boolean;
   activeAgentKey: string | null;
   isExpanded: boolean;
@@ -218,6 +229,7 @@ const WorkspaceRow = memo(function WorkspaceRow({
   workspaceRef,
   hostLabel,
   showHostChip,
+  hideProjectName = false,
   isActive,
   activeAgentKey,
   isExpanded,
@@ -494,18 +506,20 @@ const WorkspaceRow = memo(function WorkspaceRow({
               </View>
             ) : null}
 
-            <Text
-              numberOfLines={1}
-              style={{
-                fontSize: appearance.metaFontSize,
-                fontFamily: appearance.fontFamily,
-                color: theme.colors.foregroundMuted,
-                opacity: appearance.metaOpacity,
-                flexShrink: 1,
-              }}
-            >
-              {ws.projectDisplayName}
-            </Text>
+            {!hideProjectName ? (
+              <Text
+                numberOfLines={1}
+                style={{
+                  fontSize: appearance.metaFontSize,
+                  fontFamily: appearance.fontFamily,
+                  color: theme.colors.foregroundMuted,
+                  opacity: appearance.metaOpacity,
+                  flexShrink: 1,
+                }}
+              >
+                {ws.projectDisplayName}
+              </Text>
+            ) : null}
 
             {visibleLabels.map((lbl) => {
               const tinted = appearance.labelStyle === "tinted";
@@ -871,6 +885,364 @@ function EditWorkspaceModal({
   );
 }
 
+interface SegmentedOption<V extends string> {
+  readonly value: V;
+  readonly label: string;
+  readonly icon: string;
+}
+
+/** Matches Paseo's native SegmentedControl (surface2 track + surface0 bordered thumb). */
+function PaseoSegmentedControl<V extends string>({
+  options,
+  value,
+  onChange,
+  theme,
+  appearance,
+}: {
+  options: readonly SegmentedOption<V>[];
+  value: V;
+  onChange: (next: V) => void;
+  theme: PluginTheme;
+  appearance: ResolvedAppearance;
+}) {
+  const [hoveredValue, setHoveredValue] = useState<V | null>(null);
+  const hoverBg = withAlpha(theme.colors.foreground, 0.05, "transparent");
+
+  return (
+    <View
+      style={{
+        flexDirection: "row",
+        alignItems: "center",
+        backgroundColor: theme.colors.surface2,
+        borderRadius: 8,
+        padding: 2,
+        gap: 2,
+      }}
+    >
+      {options.map((opt) => {
+        const selected = opt.value === value;
+        const hovered = !selected && hoveredValue === opt.value;
+        const webHoverProps = IS_WEB
+          ? ({
+              onMouseEnter: () => setHoveredValue(opt.value),
+              onMouseLeave: () => setHoveredValue((prev) => (prev === opt.value ? null : prev)),
+            } as Record<string, unknown>)
+          : {};
+
+        return (
+          <Pressable
+            key={opt.value}
+            onPress={() => onChange(opt.value)}
+            style={{
+              flex: 1,
+              height: 26,
+              borderRadius: 6,
+              flexDirection: "row",
+              alignItems: "center",
+              justifyContent: "center",
+              gap: 5,
+              borderWidth: 1,
+              borderColor: selected ? theme.colors.border : "transparent",
+              backgroundColor: selected
+                ? theme.colors.surface0
+                : hovered
+                  ? hoverBg
+                  : "transparent",
+              ...(selected
+                ? {
+                    shadowColor: "#000000",
+                    shadowOffset: { width: 0, height: 1 },
+                    shadowRadius: 2,
+                    shadowOpacity: 0.14,
+                    elevation: 1,
+                  }
+                : {}),
+            }}
+            {...webHoverProps}
+          >
+            <Icon
+              name={opt.icon}
+              size={12}
+              color={selected ? theme.colors.foreground : theme.colors.foregroundMuted}
+            />
+            <Text
+              numberOfLines={1}
+              style={{
+                fontSize: appearance.metaFontSize + 0.5,
+                fontFamily: appearance.fontFamily,
+                fontWeight: selected ? "500" : "400",
+                color: selected ? theme.colors.foreground : theme.colors.foregroundMuted,
+                opacity: selected ? appearance.titleActiveOpacity : appearance.metaOpacity,
+              }}
+            >
+              {opt.label}
+            </Text>
+          </Pressable>
+        );
+      })}
+    </View>
+  );
+}
+
+interface ProjectSectionHeaderProps {
+  projectRef: ProjectRef;
+  fallbackTitle: string;
+  count: number;
+  hostLabel: string;
+  showHostChip: boolean;
+  isCollapsed: boolean;
+  theme: PluginTheme;
+  appearance: ResolvedAppearance;
+  onToggle: () => void;
+  onCreateWorkspace: (ref: ProjectRef) => void;
+}
+
+const ProjectSectionHeader = memo(function ProjectSectionHeader({
+  projectRef,
+  fallbackTitle,
+  count,
+  hostLabel,
+  showHostChip,
+  isCollapsed,
+  theme,
+  appearance,
+  onToggle,
+  onCreateWorkspace,
+}: ProjectSectionHeaderProps) {
+  const project = useProject(projectRef);
+  const { t } = useTranslation(messages);
+  const [hovered, setHovered] = useState(false);
+  const [plusHovered, setPlusHovered] = useState(false);
+
+  const displayName = project?.displayName || fallbackTitle;
+  const chipBg = withAlpha(theme.colors.foreground, 0.06, theme.colors.surface2);
+  const hoverBg = withAlpha(theme.colors.foreground, 0.045, theme.colors.surface1);
+
+  const webHoverProps = IS_WEB
+    ? ({
+        onMouseEnter: () => setHovered(true),
+        onMouseLeave: () => setHovered(false),
+      } as Record<string, unknown>)
+    : {};
+
+  const plusHoverProps = IS_WEB
+    ? ({
+        onMouseEnter: () => setPlusHovered(true),
+        onMouseLeave: () => setPlusHovered(false),
+      } as Record<string, unknown>)
+    : {};
+
+  return (
+    <Pressable
+      onPress={onToggle}
+      style={{
+        flexDirection: "row",
+        alignItems: "center",
+        justifyContent: "space-between",
+        paddingHorizontal: 10,
+        paddingVertical: 5,
+        marginHorizontal: 4,
+        borderRadius: 6,
+        backgroundColor: hovered ? hoverBg : "transparent",
+        gap: 6,
+      }}
+      {...webHoverProps}
+    >
+      <View
+        style={{
+          flex: 1,
+          flexDirection: "row",
+          alignItems: "center",
+          gap: 6,
+          overflow: "hidden",
+        }}
+      >
+        <Icon
+          name={isCollapsed ? "ChevronRight" : "ChevronDown"}
+          size={11}
+          color={theme.colors.foregroundMuted}
+        />
+        <ProjectIcon project={projectRef} size={14} displayName={displayName} />
+        <Text
+          numberOfLines={1}
+          style={{
+            fontSize: appearance.sectionFontSize + 0.5,
+            fontWeight: "500",
+            fontFamily: appearance.fontFamily,
+            color: theme.colors.foreground,
+            opacity: hovered ? appearance.titleActiveOpacity : appearance.titleOpacity,
+            flexShrink: 1,
+          }}
+        >
+          {displayName}
+        </Text>
+        <Text
+          style={{
+            fontSize: appearance.sectionFontSize,
+            fontFamily: appearance.fontFamily,
+            color: theme.colors.foregroundMuted,
+            opacity: appearance.sectionOpacity,
+            flexShrink: 0,
+          }}
+        >
+          · {count}
+        </Text>
+        {showHostChip ? (
+          <View
+            style={{
+              paddingHorizontal: 4.5,
+              paddingVertical: 0.5,
+              borderRadius: 4,
+              backgroundColor: chipBg,
+              flexShrink: 0,
+            }}
+          >
+            <Text
+              numberOfLines={1}
+              style={{
+                fontSize: appearance.sectionFontSize - 1,
+                fontFamily: appearance.fontFamily,
+                color: theme.colors.foregroundMuted,
+                opacity: appearance.metaOpacity,
+              }}
+            >
+              {hostLabel}
+            </Text>
+          </View>
+        ) : null}
+      </View>
+
+      <Pressable
+        accessibilityLabel={t("newInProject")}
+        onPress={(e) => {
+          e.stopPropagation?.();
+          onCreateWorkspace(projectRef);
+        }}
+        style={{
+          width: 22,
+          height: 22,
+          borderRadius: 5,
+          alignItems: "center",
+          justifyContent: "center",
+          backgroundColor: plusHovered ? chipBg : "transparent",
+          flexShrink: 0,
+        }}
+        {...plusHoverProps}
+      >
+        <Icon
+          name="Plus"
+          size={13}
+          color={plusHovered ? theme.colors.foreground : theme.colors.foregroundMuted}
+        />
+      </Pressable>
+    </Pressable>
+  );
+});
+
+const ProjectPickerRow = memo(function ProjectPickerRow({
+  projectRef,
+  hostLabel,
+  showHostChip,
+  filterQuery,
+  theme,
+  appearance,
+  onSelect,
+}: {
+  projectRef: ProjectRef;
+  hostLabel: string;
+  showHostChip: boolean;
+  filterQuery: string;
+  theme: PluginTheme;
+  appearance: ResolvedAppearance;
+  onSelect: (ref: ProjectRef) => void;
+}) {
+  const project = useProject(projectRef);
+  const [hovered, setHovered] = useState(false);
+
+  if (!project) return null;
+
+  if (filterQuery) {
+    const hay = `${project.displayName} ${project.rootPath} ${hostLabel}`.toLowerCase();
+    if (!hay.includes(filterQuery)) return null;
+  }
+
+  const hoverBg = withAlpha(theme.colors.foreground, 0.06, theme.colors.surface2);
+  const chipBg = withAlpha(theme.colors.foreground, 0.07, theme.colors.surface2);
+  const webHoverProps = IS_WEB
+    ? ({
+        onMouseEnter: () => setHovered(true),
+        onMouseLeave: () => setHovered(false),
+      } as Record<string, unknown>)
+    : {};
+
+  return (
+    <Pressable
+      onPress={() => onSelect(projectRef)}
+      style={{
+        flexDirection: "row",
+        alignItems: "center",
+        gap: 10,
+        paddingHorizontal: 10,
+        paddingVertical: 9,
+        borderRadius: 8,
+        backgroundColor: hovered ? hoverBg : "transparent",
+      }}
+      {...webHoverProps}
+    >
+      <ProjectIcon project={projectRef} size={18} displayName={project.displayName} />
+      <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+          <Text
+            numberOfLines={1}
+            style={{
+              fontSize: 13,
+              fontWeight: "500",
+              fontFamily: appearance.fontFamily,
+              color: theme.colors.foreground,
+              opacity: appearance.titleActiveOpacity,
+              flexShrink: 1,
+            }}
+          >
+            {project.displayName}
+          </Text>
+          {showHostChip ? (
+            <View
+              style={{
+                paddingHorizontal: 5,
+                paddingVertical: 1,
+                borderRadius: 4,
+                backgroundColor: chipBg,
+              }}
+            >
+              <Text
+                style={{
+                  fontSize: 10,
+                  fontFamily: appearance.fontFamily,
+                  color: theme.colors.foregroundMuted,
+                }}
+              >
+                {hostLabel}
+              </Text>
+            </View>
+          ) : null}
+        </View>
+        <Text
+          numberOfLines={1}
+          style={{
+            fontSize: 11,
+            fontFamily: appearance.fontFamily,
+            color: theme.colors.foregroundMuted,
+            opacity: 0.8,
+          }}
+        >
+          {project.rootPath}
+        </Text>
+      </View>
+      <Icon name="Plus" size={14} color={theme.colors.foregroundMuted} />
+    </Pressable>
+  );
+});
+
 interface FocusSidebarViewProps extends PluginSidebarViewProps {
   onSelectDefault: () => void;
 }
@@ -886,24 +1258,44 @@ export function FocusSidebarView({
   const paseo = usePaseo();
   const toast = useToast();
   const hosts = useHosts();
-  const { values: appearanceSettingsValues } = useAppearanceSettingsState();
+  const {
+    values: appearanceSettingsValues,
+    updateField: updateAppearanceField,
+  } = useAppearanceSettingsState();
   const timeBasis = appearanceSettingsValues.timeBasis;
   const appearance = useMemo(
     () => resolveAppearance(appearanceSettingsValues, theme),
     [appearanceSettingsValues, theme],
   );
 
+  const [groupMode, setGroupMode] = useState<SidebarGroupMode>(
+    appearanceSettingsValues.groupMode,
+  );
+  useEffect(() => {
+    setGroupMode(appearanceSettingsValues.groupMode);
+  }, [appearanceSettingsValues.groupMode]);
+
+  const handleGroupModeChange = useCallback(
+    (next: SidebarGroupMode) => {
+      setGroupMode(next);
+      void updateAppearanceField("groupMode", next);
+    },
+    [updateAppearanceField],
+  );
+
   const [query, setQuery] = useState("");
   const [selectedHostId, setSelectedHostId] = useState<string | null>(null);
   const [selectedLabel, setSelectedLabel] = useState<string | null>(null);
   const [expandedKeys, setExpandedKeys] = useState<ReadonlySet<string>>(() => new Set());
-  const [collapsedBuckets, setCollapsedBuckets] = useState<ReadonlySet<WorkspaceBucketKey>>(
-    () => new Set<WorkspaceBucketKey>(["older"]),
+  const [collapsedSections, setCollapsedSections] = useState<ReadonlySet<string>>(
+    () => new Set<string>(["older"]),
   );
   const [editingWs, setEditingWs] = useState<PluginWorkspaceSnapshot | null>(null);
   const [touchMenuWs, setTouchMenuWs] = useState<PluginWorkspaceSnapshot | null>(null);
   const [bulkModalOpen, setBulkModalOpen] = useState(false);
   const [appearanceModalOpen, setAppearanceModalOpen] = useState(false);
+  const [newWsModalOpen, setNewWsModalOpen] = useState(false);
+  const [projectSearchQuery, setProjectSearchQuery] = useState("");
   const [bulkBusy, setBulkBusy] = useState(false);
   const [nowMs, setNowMs] = useState(() => Date.now());
 
@@ -950,6 +1342,19 @@ export function FocusSidebarView({
     }
   }, [selectedLabel, availableLabels]);
 
+  const projectListQuery = useMemo(
+    () => (selectedHostId ? { hosts: [selectedHostId] } : undefined),
+    [selectedHostId],
+  );
+  const projectRefs = useProjects(projectListQuery);
+  const projectRefByKey = useMemo(() => {
+    const map = new Map<string, ProjectRef>();
+    for (const ref of projectRefs) {
+      map.set(ref.key, ref);
+    }
+    return map;
+  }, [projectRefs]);
+
   const bucketQuery = useMemo(
     () => ({
       ...(selectedHostId ? { hosts: [selectedHostId] } : {}),
@@ -964,20 +1369,31 @@ export function FocusSidebarView({
       },
       orderBy: (a: PluginWorkspaceSnapshot, b: PluginWorkspaceSnapshot) =>
         compareWorkspaces(a, b, timeBasis),
-      groupBy: (ws: PluginWorkspaceSnapshot) =>
-        classifyWorkspaceBucket(ws, nowMs, timeBasis),
+      groupBy: (ws: PluginWorkspaceSnapshot) => {
+        if (groupMode === "project") {
+          if (isLiveIndicator(ws.indicator)) return "live";
+          if (ws.pinnedAt) return "pinned";
+          return { key: `proj:${ws.project.key}`, title: ws.projectDisplayName };
+        }
+        return classifyWorkspaceBucket(ws, nowMs, timeBasis);
+      },
     }),
-    [selectedHostId, selectedLabel, normalizedQuery, hostLabelById, nowMs, timeBasis],
+    [selectedHostId, selectedLabel, normalizedQuery, hostLabelById, nowMs, timeBasis, groupMode],
   );
   const bucketGroups = useWorkspaces(bucketQuery);
 
   const bucketsByKey = useMemo(() => {
-    const map = new Map<WorkspaceBucketKey, readonly WorkspaceRef[]>();
+    const map = new Map<string, readonly WorkspaceRef[]>();
     for (const g of bucketGroups) {
-      map.set(g.key as WorkspaceBucketKey, g.items);
+      map.set(g.key, g.items);
     }
     return map;
   }, [bucketGroups]);
+
+  const projectGroups = useMemo(
+    () => bucketGroups.filter((g) => g.key.startsWith("proj:")),
+    [bucketGroups],
+  );
 
   const older30dQuery = useMemo(
     () => ({
@@ -1004,14 +1420,23 @@ export function FocusSidebarView({
     });
   }, []);
 
-  const handleToggleBucket = useCallback((bucket: WorkspaceBucketKey) => {
-    setCollapsedBuckets((prev) => {
+  const handleToggleSection = useCallback((sectionKey: string) => {
+    setCollapsedSections((prev) => {
       const next = new Set(prev);
-      if (next.has(bucket)) next.delete(bucket);
-      else next.add(bucket);
+      if (next.has(sectionKey)) next.delete(sectionKey);
+      else next.add(sectionKey);
       return next;
     });
   }, []);
+
+  const handleOpenProject = useCallback(
+    (ref: ProjectRef) => {
+      setNewWsModalOpen(false);
+      setProjectSearchQuery("");
+      navigation.openProject(ref);
+    },
+    [navigation],
+  );
 
   const handleTogglePin = useCallback(
     async (ws: PluginWorkspaceSnapshot) => {
@@ -1116,10 +1541,7 @@ export function FocusSidebarView({
 
   const showHostChip = hosts.length > 1 || selectedHostId !== null;
   const hasFilters = Boolean(normalizedQuery || selectedHostId || selectedLabel);
-  const totalVisible = BUCKET_ORDER.reduce(
-    (sum, key) => sum + (bucketsByKey.get(key)?.length ?? 0),
-    0,
-  );
+  const totalVisible = bucketGroups.reduce((sum, g) => sum + g.items.length, 0);
 
   const softSurface = withAlpha(theme.colors.foreground, 0.04, theme.colors.surface1);
   const softBorder = withAlpha(theme.colors.foreground, 0.09, theme.colors.border);
@@ -1188,6 +1610,26 @@ export function FocusSidebarView({
               </Pressable>
             ) : null}
           </View>
+
+          <Pressable
+            accessibilityLabel={t("newWorkspace")}
+            onPress={() => {
+              setProjectSearchQuery("");
+              setNewWsModalOpen(true);
+            }}
+            style={{
+              height: 30,
+              width: 30,
+              borderRadius: 7,
+              borderWidth: 1,
+              borderColor: softBorder,
+              backgroundColor: softSurface,
+              alignItems: "center",
+              justifyContent: "center",
+            }}
+          >
+            <Icon name="Plus" size={14} color={theme.colors.foregroundMuted} />
+          </Pressable>
 
           <Pressable
             accessibilityLabel={t("appearanceButton")}
@@ -1373,9 +1815,20 @@ export function FocusSidebarView({
             </View>
           </ScrollView>
         ) : null}
+        {/* Paseo-native SegmentedControl: By Time | By Project */}
+        <PaseoSegmentedControl<SidebarGroupMode>
+          value={groupMode}
+          onChange={handleGroupModeChange}
+          theme={theme}
+          appearance={appearance}
+          options={[
+            { value: "time", label: t("groupByTime"), icon: "Clock" },
+            { value: "project", label: t("groupByProject"), icon: "Folder" },
+          ]}
+        />
       </View>
 
-      {/* Main four-tier scrollable list */}
+      {/* Main scrollable list (Time buckets or Project groups) */}
       <ScrollView
         style={{ flex: 1 }}
         contentContainerStyle={{ paddingTop: 6, paddingBottom: 18 }}
@@ -1394,107 +1847,280 @@ export function FocusSidebarView({
             </Text>
           </View>
         ) : (
-          BUCKET_ORDER.map((bucketKey) => {
-            const refs = bucketsByKey.get(bucketKey);
-            if (!refs || refs.length === 0) return null;
+          <>
+            {(groupMode === "time"
+              ? BUCKET_ORDER
+              : (["live", "pinned"] as const)
+            ).map((bucketKey) => {
+              const refs = bucketsByKey.get(bucketKey);
+              if (!refs || refs.length === 0) return null;
 
-            const isCollapsed =
-              !normalizedQuery && collapsedBuckets.has(bucketKey);
+              const isCollapsed =
+                !normalizedQuery && collapsedSections.has(bucketKey);
 
-            return (
-              <View key={bucketKey} style={{ marginBottom: 8 }}>
-                <Pressable
-                  onPress={() => handleToggleBucket(bucketKey)}
-                  style={{
-                    flexDirection: "row",
-                    alignItems: "center",
-                    justifyContent: "space-between",
-                    paddingHorizontal: 12,
-                    paddingVertical: 5,
-                  }}
-                >
-                  <View style={{ flexDirection: "row", alignItems: "center", gap: 5 }}>
-                    <Icon
-                      name={isCollapsed ? "ChevronRight" : "ChevronDown"}
-                      size={11}
-                      color={theme.colors.foregroundMuted}
-                    />
-                    <Text
-                      style={{
-                        fontSize: appearance.sectionFontSize,
-                        fontWeight: "500",
-                        fontFamily: appearance.fontFamily,
-                        color: theme.colors.foregroundMuted,
-                        opacity: appearance.sectionOpacity,
-                        letterSpacing: 0.2,
-                      }}
-                    >
-                      {sectionTitle(bucketKey)} · {refs.length}
-                    </Text>
-                  </View>
-
-                  {bucketKey === "older" && refs.length > 0 ? (
-                    <Pressable
-                      onPress={(e) => {
-                        e.stopPropagation?.();
-                        setBulkModalOpen(true);
-                      }}
-                      style={{
-                        paddingHorizontal: 6,
-                        paddingVertical: 2,
-                        borderRadius: 5,
-                        borderWidth: 1,
-                        borderColor: softBorder,
-                      }}
-                    >
+              return (
+                <View key={bucketKey} style={{ marginBottom: 8 }}>
+                  <Pressable
+                    onPress={() => handleToggleSection(bucketKey)}
+                    style={{
+                      flexDirection: "row",
+                      alignItems: "center",
+                      justifyContent: "space-between",
+                      paddingHorizontal: 12,
+                      paddingVertical: 5,
+                    }}
+                  >
+                    <View style={{ flexDirection: "row", alignItems: "center", gap: 5 }}>
+                      <Icon
+                        name={isCollapsed ? "ChevronRight" : "ChevronDown"}
+                        size={11}
+                        color={theme.colors.foregroundMuted}
+                      />
                       <Text
                         style={{
-                          fontSize: appearance.sectionFontSize - 0.5,
+                          fontSize: appearance.sectionFontSize,
+                          fontWeight: "500",
                           fontFamily: appearance.fontFamily,
                           color: theme.colors.foregroundMuted,
-                          opacity: appearance.metaOpacity,
+                          opacity: appearance.sectionOpacity,
+                          letterSpacing: 0.2,
                         }}
                       >
-                        {t("bulkArchive")}
+                        {sectionTitle(bucketKey)} · {refs.length}
                       </Text>
-                    </Pressable>
-                  ) : null}
-                </Pressable>
+                    </View>
 
-                {!isCollapsed
-                  ? refs.map((ref) => (
-                      <WorkspaceRow
-                        key={ref.key}
-                        workspaceRef={ref}
-                        hostLabel={hostLabelById.get(ref.hostId) ?? ref.hostId}
-                        showHostChip={showHostChip}
-                        isActive={active.workspace?.key === ref.key}
-                        activeAgentKey={active.agent?.key ?? null}
-                        isExpanded={expandedKeys.has(ref.key)}
-                        isCompactLayout={layout.compact}
-                        nowMs={nowMs}
-                        timeBasis={timeBasis}
-                        theme={theme}
-                        appearance={appearance}
-                        onToggleExpand={handleToggleExpand}
-                        onOpenWorkspace={navigation.openWorkspace}
-                        onOpenAgent={navigation.openAgent}
-                        onTogglePin={(ws) => {
-                          void handleTogglePin(ws);
+                    {bucketKey === "older" && refs.length > 0 ? (
+                      <Pressable
+                        onPress={(e) => {
+                          e.stopPropagation?.();
+                          setBulkModalOpen(true);
                         }}
-                        onEditWorkspace={setEditingWs}
-                        onArchiveWorkspace={(ws) => {
-                          void handleArchive(ws);
+                        style={{
+                          paddingHorizontal: 6,
+                          paddingVertical: 2,
+                          borderRadius: 5,
+                          borderWidth: 1,
+                          borderColor: softBorder,
                         }}
-                        onOpenTouchActions={setTouchMenuWs}
-                      />
-                    ))
-                  : null}
-              </View>
-            );
-          })
+                      >
+                        <Text
+                          style={{
+                            fontSize: appearance.sectionFontSize - 0.5,
+                            fontFamily: appearance.fontFamily,
+                            color: theme.colors.foregroundMuted,
+                            opacity: appearance.metaOpacity,
+                          }}
+                        >
+                          {t("bulkArchive")}
+                        </Text>
+                      </Pressable>
+                    ) : null}
+                  </Pressable>
+
+                  {!isCollapsed
+                    ? refs.map((ref) => (
+                        <WorkspaceRow
+                          key={ref.key}
+                          workspaceRef={ref}
+                          hostLabel={hostLabelById.get(ref.hostId) ?? ref.hostId}
+                          showHostChip={showHostChip}
+                          isActive={active.workspace?.key === ref.key}
+                          activeAgentKey={active.agent?.key ?? null}
+                          isExpanded={expandedKeys.has(ref.key)}
+                          isCompactLayout={layout.compact}
+                          nowMs={nowMs}
+                          timeBasis={timeBasis}
+                          theme={theme}
+                          appearance={appearance}
+                          onToggleExpand={handleToggleExpand}
+                          onOpenWorkspace={navigation.openWorkspace}
+                          onOpenAgent={navigation.openAgent}
+                          onTogglePin={(ws) => {
+                            void handleTogglePin(ws);
+                          }}
+                          onEditWorkspace={setEditingWs}
+                          onArchiveWorkspace={(ws) => {
+                            void handleArchive(ws);
+                          }}
+                          onOpenTouchActions={setTouchMenuWs}
+                        />
+                      ))
+                    : null}
+                </View>
+              );
+            })}
+
+            {groupMode === "project"
+              ? projectGroups.map((group) => {
+                  const rawProjKey = group.key.slice("proj:".length);
+                  const projRef = projectRefByKey.get(rawProjKey);
+                  const isCollapsed =
+                    !normalizedQuery && collapsedSections.has(group.key);
+                  const firstWsHostId = group.items[0]?.hostId ?? projRef?.hostId ?? "";
+                  const projHostLabel =
+                    hostLabelById.get(firstWsHostId) ?? firstWsHostId;
+
+                  return (
+                    <View key={group.key} style={{ marginBottom: 8 }}>
+                      {projRef ? (
+                        <ProjectSectionHeader
+                          projectRef={projRef}
+                          fallbackTitle={group.title ?? rawProjKey}
+                          count={group.items.length}
+                          hostLabel={projHostLabel}
+                          showHostChip={showHostChip}
+                          isCollapsed={isCollapsed}
+                          theme={theme}
+                          appearance={appearance}
+                          onToggle={() => handleToggleSection(group.key)}
+                          onCreateWorkspace={handleOpenProject}
+                        />
+                      ) : (
+                        <Pressable
+                          onPress={() => handleToggleSection(group.key)}
+                          style={{
+                            flexDirection: "row",
+                            alignItems: "center",
+                            paddingHorizontal: 12,
+                            paddingVertical: 5,
+                            gap: 5,
+                          }}
+                        >
+                          <Icon
+                            name={isCollapsed ? "ChevronRight" : "ChevronDown"}
+                            size={11}
+                            color={theme.colors.foregroundMuted}
+                          />
+                          <Text
+                            numberOfLines={1}
+                            style={{
+                              fontSize: appearance.sectionFontSize + 0.5,
+                              fontWeight: "500",
+                              fontFamily: appearance.fontFamily,
+                              color: theme.colors.foregroundMuted,
+                              opacity: appearance.sectionOpacity,
+                            }}
+                          >
+                            {group.title ?? rawProjKey} · {group.items.length}
+                          </Text>
+                        </Pressable>
+                      )}
+
+                      {!isCollapsed
+                        ? group.items.map((ref) => (
+                            <WorkspaceRow
+                              key={ref.key}
+                              workspaceRef={ref}
+                              hostLabel={hostLabelById.get(ref.hostId) ?? ref.hostId}
+                              showHostChip={false}
+                              hideProjectName
+                              isActive={active.workspace?.key === ref.key}
+                              activeAgentKey={active.agent?.key ?? null}
+                              isExpanded={expandedKeys.has(ref.key)}
+                              isCompactLayout={layout.compact}
+                              nowMs={nowMs}
+                              timeBasis={timeBasis}
+                              theme={theme}
+                              appearance={appearance}
+                              onToggleExpand={handleToggleExpand}
+                              onOpenWorkspace={navigation.openWorkspace}
+                              onOpenAgent={navigation.openAgent}
+                              onTogglePin={(ws) => {
+                                void handleTogglePin(ws);
+                              }}
+                              onEditWorkspace={setEditingWs}
+                              onArchiveWorkspace={(ws) => {
+                                void handleArchive(ws);
+                              }}
+                              onOpenTouchActions={setTouchMenuWs}
+                            />
+                          ))
+                        : null}
+                    </View>
+                  );
+                })
+              : null}
+          </>
         )}
       </ScrollView>
+
+      {/* New Workspace Project Picker Modal */}
+      <Modal
+        title={t("newWorkspaceModalTitle")}
+        open={newWsModalOpen}
+        onOpenChange={(open) => {
+          setNewWsModalOpen(open);
+          if (!open) setProjectSearchQuery("");
+        }}
+      >
+        <Modal.Content>
+          <View style={{ gap: 10 }}>
+            <View
+              style={{
+                flexDirection: "row",
+                alignItems: "center",
+                height: 34,
+                borderRadius: 8,
+                borderWidth: 1,
+                borderColor: theme.colors.border,
+                backgroundColor: theme.colors.surface1,
+                paddingHorizontal: 9,
+                gap: 6,
+              }}
+            >
+              <Icon name="Search" size={13} color={theme.colors.foregroundMuted} />
+              <TextInput
+                value={projectSearchQuery}
+                onChangeText={setProjectSearchQuery}
+                placeholder={t("searchProjectPlaceholder")}
+                placeholderTextColor={theme.colors.foregroundMuted}
+                style={{
+                  flex: 1,
+                  fontSize: 12.5,
+                  fontFamily: appearance.fontFamily,
+                  color: theme.colors.foreground,
+                  paddingVertical: 0,
+                }}
+              />
+              {projectSearchQuery ? (
+                <Pressable onPress={() => setProjectSearchQuery("")} style={{ padding: 2 }}>
+                  <Icon name="X" size={12} color={theme.colors.foregroundMuted} />
+                </Pressable>
+              ) : null}
+            </View>
+
+            {projectRefs.length === 0 ? (
+              <View style={{ paddingVertical: 18, alignItems: "center" }}>
+                <Text
+                  style={{
+                    fontSize: 12.5,
+                    fontFamily: appearance.fontFamily,
+                    color: theme.colors.foregroundMuted,
+                  }}
+                >
+                  {t("noProjects")}
+                </Text>
+              </View>
+            ) : (
+              <View style={{ gap: 2 }}>
+                {projectRefs.map((pRef) => (
+                  <ProjectPickerRow
+                    key={pRef.key}
+                    projectRef={pRef}
+                    hostLabel={hostLabelById.get(pRef.hostId) ?? pRef.hostId}
+                    showHostChip={showHostChip}
+                    filterQuery={projectSearchQuery.trim().toLowerCase()}
+                    theme={theme}
+                    appearance={appearance}
+                    onSelect={handleOpenProject}
+                  />
+                ))}
+              </View>
+            )}
+          </View>
+        </Modal.Content>
+      </Modal>
 
       {/* Quick Appearance & Font Settings Modal */}
       <Modal
