@@ -7,6 +7,7 @@ import {
   usePaseo,
   useProject,
   useProjects,
+  useRpc,
   useTranslation,
   useWorkspace,
   useWorkspaces,
@@ -24,6 +25,7 @@ import {
   TextInput,
   useToast,
 } from "@getpaseo/plugin/client/ui";
+import { identityRpc } from "../shared/identity";
 import type { SidebarGroupMode, SidebarTimeBasis } from "../shared/settings";
 import { resolveAppearance, type ResolvedAppearance } from "./appearance";
 import { messages } from "./i18n";
@@ -306,20 +308,68 @@ const WorkspaceRow = memo(function WorkspaceRow({
 
   const visibleLabels = ws.labels.slice(0, 2);
   const extraLabelCount = Math.max(0, ws.labels.length - visibleLabels.length);
+  const hasLine2Meta = showHostChip || !hideProjectName || visibleLabels.length > 0;
+  const singleLineMinHeight = Math.max(30, appearance.rowMinHeight - 14);
+  const singleLinePaddingV = Math.max(4, appearance.rowPaddingVertical - 1.5);
+
+  const agentPill =
+    agentRefs.length > 0 ? (
+      <Pressable
+        onPress={(e) => {
+          e.stopPropagation?.();
+          onToggleExpand(workspaceRef.key);
+        }}
+        style={{
+          flexDirection: "row",
+          alignItems: "center",
+          gap: 3.5,
+          paddingHorizontal: 6,
+          paddingVertical: 2,
+          borderRadius: 99,
+          backgroundColor: isExpanded
+            ? withAlpha(theme.colors.foreground, 0.1, chipBg)
+            : chipBg,
+          flexShrink: 0,
+        }}
+      >
+        {agentRefs.slice(0, 4).map((aRef) => (
+          <AgentDot key={aRef.key} agentRef={aRef} theme={theme} />
+        ))}
+        {agentRefs.length > 1 ? (
+          <Text
+            style={{
+              fontSize: appearance.metaFontSize - 0.5,
+              fontFamily: appearance.fontFamily,
+              color: theme.colors.foregroundMuted,
+              opacity: appearance.metaOpacity,
+            }}
+          >
+            {agentRefs.length}
+          </Text>
+        ) : null}
+        <Icon
+          name={isExpanded ? "ChevronDown" : "ChevronRight"}
+          size={10}
+          color={theme.colors.foregroundMuted}
+        />
+      </Pressable>
+    ) : null;
 
   return (
     <View style={{ marginBottom: 1 }}>
       <Pressable
         onPress={() => onOpenWorkspace(workspaceRef)}
         style={{
-          minHeight: appearance.rowMinHeight,
-          paddingVertical: appearance.rowPaddingVertical,
+          minHeight: hasLine2Meta ? appearance.rowMinHeight : singleLineMinHeight,
+          paddingVertical: hasLine2Meta
+            ? appearance.rowPaddingVertical
+            : singleLinePaddingV,
           paddingHorizontal: appearance.rowPaddingHorizontal,
           marginHorizontal: appearance.rowMarginHorizontal,
           borderRadius: 7,
           backgroundColor: isActive ? activeBg : hovered ? hoverBg : "transparent",
           justifyContent: "center",
-          gap: appearance.rowGap,
+          gap: hasLine2Meta ? appearance.rowGap : 0,
         }}
         {...webHoverProps}
       >
@@ -431,9 +481,11 @@ const WorkspaceRow = memo(function WorkspaceRow({
                   <Icon name="Archive" size={12.5} color={theme.colors.foregroundMuted} />
                 )}
               </Pressable>
+              {!hasLine2Meta ? agentPill : null}
             </View>
           ) : (
-            <View style={{ flexDirection: "row", alignItems: "center", gap: 4, flexShrink: 0 }}>
+            <View style={{ flexDirection: "row", alignItems: "center", gap: 5, flexShrink: 0 }}>
+              {!hasLine2Meta ? agentPill : null}
               {relTime ? (
                 <Text
                   numberOfLines={1}
@@ -464,76 +516,32 @@ const WorkspaceRow = memo(function WorkspaceRow({
         </View>
 
         {/* Line 2: Host · Project · Custom Labels + Right-side Agent dot matrix */}
-        <View
-          style={{
-            flexDirection: "row",
-            alignItems: "center",
-            justifyContent: "space-between",
-            paddingLeft: 18,
-            gap: 8,
-          }}
-        >
+        {hasLine2Meta ? (
           <View
             style={{
-              flex: 1,
               flexDirection: "row",
               alignItems: "center",
-              gap: 5,
-              overflow: "hidden",
+              justifyContent: "space-between",
+              paddingLeft: 18,
+              gap: 8,
             }}
           >
-            {showHostChip ? (
-              <View
-                style={{
-                  paddingHorizontal: 5,
-                  paddingVertical: 1,
-                  borderRadius: 4,
-                  backgroundColor: chipBg,
-                  flexShrink: 0,
-                }}
-              >
-                <Text
-                  numberOfLines={1}
-                  style={{
-                    fontSize: appearance.metaFontSize - 0.5,
-                    fontFamily: appearance.fontFamily,
-                    color: theme.colors.foregroundMuted,
-                    opacity: appearance.metaOpacity,
-                  }}
-                >
-                  {hostLabel}
-                </Text>
-              </View>
-            ) : null}
-
-            {!hideProjectName ? (
-              <Text
-                numberOfLines={1}
-                style={{
-                  fontSize: appearance.metaFontSize,
-                  fontFamily: appearance.fontFamily,
-                  color: theme.colors.foregroundMuted,
-                  opacity: appearance.metaOpacity,
-                  flexShrink: 1,
-                }}
-              >
-                {ws.projectDisplayName}
-              </Text>
-            ) : null}
-
-            {visibleLabels.map((lbl) => {
-              const tinted = appearance.labelStyle === "tinted";
-              const lc = getLabelColor(lbl);
-              return (
+            <View
+              style={{
+                flex: 1,
+                flexDirection: "row",
+                alignItems: "center",
+                gap: 5,
+                overflow: "hidden",
+              }}
+            >
+              {showHostChip ? (
                 <View
-                  key={lbl}
                   style={{
                     paddingHorizontal: 5,
                     paddingVertical: 1,
                     borderRadius: 4,
-                    backgroundColor: tinted
-                      ? withAlpha(lc, 0.12, chipBg)
-                      : chipBg,
+                    backgroundColor: chipBg,
                     flexShrink: 0,
                   }}
                 >
@@ -542,73 +550,79 @@ const WorkspaceRow = memo(function WorkspaceRow({
                     style={{
                       fontSize: appearance.metaFontSize - 0.5,
                       fontFamily: appearance.fontFamily,
-                      color: tinted ? lc : theme.colors.foregroundMuted,
-                      opacity: tinted ? 0.88 : appearance.metaOpacity,
+                      color: theme.colors.foregroundMuted,
+                      opacity: appearance.metaOpacity,
                     }}
                   >
-                    {lbl}
+                    {hostLabel}
                   </Text>
                 </View>
-              );
-            })}
+              ) : null}
 
-            {extraLabelCount > 0 ? (
-              <Text
-                style={{
-                  fontSize: appearance.metaFontSize - 0.5,
-                  fontFamily: appearance.fontFamily,
-                  color: theme.colors.foregroundMuted,
-                  opacity: appearance.metaOpacity,
-                  flexShrink: 0,
-                }}
-              >
-                +{extraLabelCount}
-              </Text>
-            ) : null}
-          </View>
+              {!hideProjectName ? (
+                <Text
+                  numberOfLines={1}
+                  style={{
+                    fontSize: appearance.metaFontSize,
+                    fontFamily: appearance.fontFamily,
+                    color: theme.colors.foregroundMuted,
+                    opacity: appearance.metaOpacity,
+                    flexShrink: 1,
+                  }}
+                >
+                  {ws.projectDisplayName}
+                </Text>
+              ) : null}
 
-          {agentRefs.length > 0 ? (
-            <Pressable
-              onPress={(e) => {
-                e.stopPropagation?.();
-                onToggleExpand(workspaceRef.key);
-              }}
-              style={{
-                flexDirection: "row",
-                alignItems: "center",
-                gap: 3.5,
-                paddingHorizontal: 6,
-                paddingVertical: 2,
-                borderRadius: 99,
-                backgroundColor: isExpanded
-                  ? withAlpha(theme.colors.foreground, 0.1, chipBg)
-                  : chipBg,
-                flexShrink: 0,
-              }}
-            >
-              {agentRefs.slice(0, 4).map((aRef) => (
-                <AgentDot key={aRef.key} agentRef={aRef} theme={theme} />
-              ))}
-              {agentRefs.length > 1 ? (
+              {visibleLabels.map((lbl) => {
+                const tinted = appearance.labelStyle === "tinted";
+                const lc = getLabelColor(lbl);
+                return (
+                  <View
+                    key={lbl}
+                    style={{
+                      paddingHorizontal: 5,
+                      paddingVertical: 1,
+                      borderRadius: 4,
+                      backgroundColor: tinted
+                        ? withAlpha(lc, 0.12, chipBg)
+                        : chipBg,
+                      flexShrink: 0,
+                    }}
+                  >
+                    <Text
+                      numberOfLines={1}
+                      style={{
+                        fontSize: appearance.metaFontSize - 0.5,
+                        fontFamily: appearance.fontFamily,
+                        color: tinted ? lc : theme.colors.foregroundMuted,
+                        opacity: tinted ? 0.88 : appearance.metaOpacity,
+                      }}
+                    >
+                      {lbl}
+                    </Text>
+                  </View>
+                );
+              })}
+
+              {extraLabelCount > 0 ? (
                 <Text
                   style={{
                     fontSize: appearance.metaFontSize - 0.5,
                     fontFamily: appearance.fontFamily,
                     color: theme.colors.foregroundMuted,
                     opacity: appearance.metaOpacity,
+                    flexShrink: 0,
                   }}
                 >
-                  {agentRefs.length}
+                  +{extraLabelCount}
                 </Text>
               ) : null}
-              <Icon
-                name={isExpanded ? "ChevronDown" : "ChevronRight"}
-                size={10}
-                color={theme.colors.foregroundMuted}
-              />
-            </Pressable>
-          ) : null}
-        </View>
+            </View>
+
+            {agentPill}
+          </View>
+        ) : null}
       </Pressable>
 
       {/* Local expanded Agent sub-rows */}
@@ -1282,6 +1296,21 @@ export function FocusSidebarView({
     },
     [updateAppearanceField],
   );
+
+  const fetchIdentity = useRpc(identityRpc);
+  const [identity, setIdentity] = useState<{ hostname: string; version: string } | null>(null);
+  useEffect(() => {
+    let cancelled = false;
+    fetchIdentity({})
+      .then((result) => {
+        if (!cancelled) setIdentity(result);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const [query, setQuery] = useState("");
   const [selectedHostId, setSelectedHostId] = useState<string | null>(null);
@@ -2044,6 +2073,35 @@ export function FocusSidebarView({
           </>
         )}
       </ScrollView>
+
+      {/* Which host's plugin installation is drawing this view */}
+      {identity ? (
+        <View
+          style={{
+            flexDirection: "row",
+            alignItems: "center",
+            gap: 5,
+            paddingHorizontal: 12,
+            paddingVertical: 6,
+            borderTopWidth: 1,
+            borderTopColor: softBorder,
+          }}
+        >
+          <Icon name="Server" size={11} color={theme.colors.foregroundMuted} />
+          <Text
+            numberOfLines={1}
+            style={{
+              flex: 1,
+              fontSize: appearance.metaFontSize - 0.5,
+              fontFamily: appearance.fontFamily,
+              color: theme.colors.foregroundMuted,
+              opacity: appearance.metaOpacity,
+            }}
+          >
+            {t("sourceLabel", { host: identity.hostname, version: identity.version })}
+          </Text>
+        </View>
+      ) : null}
 
       {/* New Workspace Project Picker Modal */}
       <Modal

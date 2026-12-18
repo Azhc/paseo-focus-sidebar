@@ -48,7 +48,8 @@ export const DEFAULT_APPEARANCE_SETTINGS: AppearanceSettings = {
 
 export const appearanceSettings = defineSettings({
   id: "appearance",
-  scope: "host",
+  // Device scope: one look on this device, no matter which host's installation renders the view.
+  scope: "device",
   version: 1,
   schema: appearanceSettingsSchema,
 });

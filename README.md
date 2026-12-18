@@ -55,7 +55,7 @@ paseo plugin add /path/to/paseo-focus-sidebar
 
 ## Privacy & Security
 
-- **Zero network requests, zero subprocesses, zero filesystem reads, zero runtime npm dependencies**.
+- **Zero network requests, zero subprocesses, zero filesystem reads, zero runtime npm dependencies**. The only host data read is `os.hostname()`, shown in the sidebar footer so you can tell which host's plugin installation is rendering the view.
 - Uses only Paseo's official client hooks (`useWorkspaces`, `useProjects`, `useAgents`, `useHosts`), standard Paseo workspace/navigation actions (`setPinned`, `setTitle`, `setLabel`, `archive`, `navigation.openProject`), and Paseo-managed host settings (`appearance`).
 
 ## Development
