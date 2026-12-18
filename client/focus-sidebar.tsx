@@ -7,7 +7,6 @@ import {
   usePaseo,
   useProject,
   useProjects,
-  useRpc,
   useTranslation,
   useWorkspace,
   useWorkspaces,
@@ -1297,21 +1296,6 @@ export function FocusSidebarView({
     [updateAppearanceField],
   );
 
-  const fetchIdentity = useRpc(identityRpc);
-  const [identity, setIdentity] = useState<{ hostname: string; version: string } | null>(null);
-  useEffect(() => {
-    let cancelled = false;
-    fetchIdentity({})
-      .then((result) => {
-        if (!cancelled) setIdentity(result);
-      })
-      .catch(() => {});
-    return () => {
-      cancelled = true;
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
   const [query, setQuery] = useState("");
   const [selectedHostId, setSelectedHostId] = useState<string | null>(null);
   const [selectedLabel, setSelectedLabel] = useState<string | null>(null);
@@ -2073,35 +2057,6 @@ export function FocusSidebarView({
           </>
         )}
       </ScrollView>
-
-      {/* Which host's plugin installation is drawing this view */}
-      {identity ? (
-        <View
-          style={{
-            flexDirection: "row",
-            alignItems: "center",
-            gap: 5,
-            paddingHorizontal: 12,
-            paddingVertical: 6,
-            borderTopWidth: 1,
-            borderTopColor: softBorder,
-          }}
-        >
-          <Icon name="Server" size={11} color={theme.colors.foregroundMuted} />
-          <Text
-            numberOfLines={1}
-            style={{
-              flex: 1,
-              fontSize: appearance.metaFontSize - 0.5,
-              fontFamily: appearance.fontFamily,
-              color: theme.colors.foregroundMuted,
-              opacity: appearance.metaOpacity,
-            }}
-          >
-            {t("sourceLabel", { host: identity.hostname, version: identity.version })}
-          </Text>
-        </View>
-      ) : null}
 
       {/* New Workspace Project Picker Modal */}
       <Modal

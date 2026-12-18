@@ -94,7 +94,6 @@ export const messages = defineTranslations({
       searchProjectPlaceholder: "Filter project or path...",
       noProjects: "No projects found",
       newInProject: "New workspace in project",
-      sourceLabel: "Plugin running on {{host}} · v{{version}}",
     },
     "zh-CN": {
       viewTitle: "焦点工作树",
@@ -188,7 +187,6 @@ export const messages = defineTranslations({
       searchProjectPlaceholder: "搜索项目名或路径...",
       noProjects: "没有找到可用项目",
       newInProject: "在该项目下新建工作区",
-      sourceLabel: "当前由 {{host}} 上的插件渲染 · v{{version}}",
     },
   },
 });
