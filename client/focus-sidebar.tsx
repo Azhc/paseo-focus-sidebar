@@ -9,13 +9,14 @@ import {
   useProjects,
   useTranslation,
   useWorkspace,
+  type PluginWorkspaceLayout,
   useWorkspaces,
   type AgentRef,
   type PluginSidebarViewProps,
   type ProjectRef,
   type WorkspaceRef,
 } from "@getpaseo/plugin/client";
-import type { PluginTheme, PluginWorkspaceSnapshot } from "@getpaseo/plugin";
+import type { PluginAgentSnapshot, PluginTheme, PluginWorkspaceSnapshot } from "@getpaseo/plugin";
 import {
   Icon,
   Modal,
@@ -24,11 +25,13 @@ import {
   TextInput,
   useToast,
 } from "@getpaseo/plugin/client/ui";
-import { identityRpc } from "../shared/identity";
+import { useSidebarTree } from "./sidebar-tree";
 import type { SidebarGroupMode, SidebarTimeBasis } from "../shared/settings";
 import { resolveAppearance, type ResolvedAppearance } from "./appearance";
 import { messages } from "./i18n";
 import {
+  agentPriority,
+  previewRows,
   BUCKET_ORDER,
   classifyWorkspaceBucket,
   compareWorkspaces,
@@ -94,12 +97,24 @@ const AgentDot = memo(function AgentDot({
   );
 });
 
+function agentTabs(layout: PluginWorkspaceLayout) {
+  const ids = new Map<string, string>();
+  for (const tab of layout.get().tabs) {
+    if (tab.panelId === "paseo/agent" && typeof tab.params.agentId === "string") {
+      ids.set(tab.params.agentId, tab.id);
+    }
+  }
+  return ids;
+}
+
+
 interface AgentSubRowProps {
   agentRef: AgentRef;
   isActive: boolean;
   nowMs: number;
   theme: PluginTheme;
   appearance: ResolvedAppearance;
+  onCloseTab: (ref: AgentRef) => void;
   onSelect: (ref: AgentRef) => void;
 }
 
@@ -109,6 +124,7 @@ const AgentSubRow = memo(function AgentSubRow({
   nowMs,
   theme,
   appearance,
+  onCloseTab,
   onSelect,
 }: AgentSubRowProps) {
   const agent = useAgent(agentRef);
@@ -145,14 +161,17 @@ const AgentSubRow = memo(function AgentSubRow({
     : {};
 
   return (
+    <View style={{ flexDirection: "row", alignItems: "center", paddingRight: 6 }}>
     <Pressable
       onPress={() => onSelect(agentRef)}
       style={{
         flexDirection: "row",
         alignItems: "center",
+        flex: 1,
+        minWidth: 0,
         height: appearance.subRowHeight,
         paddingLeft: 24,
-        paddingRight: 10,
+        paddingRight: 4,
         gap: 7,
         backgroundColor: isActive ? activeBg : hovered ? hoverBg : "transparent",
         borderRadius: 6,
@@ -201,6 +220,11 @@ const AgentSubRow = memo(function AgentSubRow({
         </Text>
       ) : null}
     </Pressable>
+    <Pressable accessibilityRole="button" accessibilityLabel={t("closeChat")} hitSlop={4}
+      style={{ padding: 4 }} onPress={() => onCloseTab(agentRef)}>
+      <Icon name="X" size={13} color={theme.colors.foregroundMuted} />
+    </Pressable>
+    </View>
   );
 });
 
@@ -212,6 +236,13 @@ interface WorkspaceRowProps {
   isActive: boolean;
   activeAgentKey: string | null;
   isExpanded: boolean;
+  openAgents: readonly AgentRef[];
+  onCloseTab: (ref: AgentRef) => void;
+  agentLimit: number;
+  prioritizeActive: boolean;
+  fullAgents: boolean;
+  matchedAgents?: readonly AgentRef[];
+  onMore: (key: string) => void;
   isCompactLayout: boolean;
   nowMs: number;
   timeBasis: SidebarTimeBasis;
@@ -234,6 +265,13 @@ const WorkspaceRow = memo(function WorkspaceRow({
   isActive,
   activeAgentKey,
   isExpanded,
+  openAgents: agentRefs,
+  onCloseTab,
+  agentLimit,
+  prioritizeActive,
+  fullAgents,
+  matchedAgents,
+  onMore,
   isCompactLayout,
   nowMs,
   timeBasis,
@@ -253,15 +291,7 @@ const WorkspaceRow = memo(function WorkspaceRow({
   const [confirmingArchive, setConfirmingArchive] = useState(false);
   const confirmTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  const agentQuery = useMemo(
-    () => ({
-      where: (a: { background: boolean; workspace: { key: string } }) =>
-        !a.background && a.workspace.key === workspaceRef.key,
-      orderBy: ["lastActivityAt", "desc"] as const,
-    }),
-    [workspaceRef.key],
-  );
-  const agentRefs = useAgents(agentQuery);
+  const visibleAgents = matchedAgents ?? previewRows(agentRefs, agentLimit, fullAgents, prioritizeActive ? activeAgentKey : null);
 
   useEffect(() => {
     return () => {
@@ -627,7 +657,7 @@ const WorkspaceRow = memo(function WorkspaceRow({
       {/* Local expanded Agent sub-rows */}
       {isExpanded && agentRefs.length > 0 ? (
         <View style={{ paddingVertical: 2 }}>
-          {agentRefs.map((aRef) => (
+          {visibleAgents.map((aRef) => (
             <AgentSubRow
               key={aRef.key}
               agentRef={aRef}
@@ -635,9 +665,17 @@ const WorkspaceRow = memo(function WorkspaceRow({
               nowMs={nowMs}
               theme={theme}
               appearance={appearance}
+              onCloseTab={onCloseTab}
               onSelect={onOpenAgent}
             />
           ))}
+          {!matchedAgents && agentRefs.length > agentLimit ? (
+            <Pressable onPress={() => onMore(workspaceRef.key)} style={{ paddingVertical: 6, paddingLeft: 36 }}>
+              <Text style={{ fontSize: appearance.metaFontSize, color: theme.colors.foregroundMuted }}>
+                {fullAgents ? t("showLess") : t("moreAgents", { count: agentRefs.length - agentLimit })}
+              </Text>
+            </Pressable>
+          ) : null}
         </View>
       ) : null}
     </View>
@@ -1001,6 +1039,8 @@ interface ProjectSectionHeaderProps {
   projectRef: ProjectRef;
   fallbackTitle: string;
   count: number;
+  running: number;
+  pending: number;
   hostLabel: string;
   showHostChip: boolean;
   isCollapsed: boolean;
@@ -1014,6 +1054,8 @@ const ProjectSectionHeader = memo(function ProjectSectionHeader({
   projectRef,
   fallbackTitle,
   count,
+  running,
+  pending,
   hostLabel,
   showHostChip,
   isCollapsed,
@@ -1100,6 +1142,8 @@ const ProjectSectionHeader = memo(function ProjectSectionHeader({
         >
           · {count}
         </Text>
+        {pending > 0 && <Text style={{ fontSize: 11, color: theme.colors.statusWarning }}>● {pending}</Text>}
+        {running > 0 && <Text style={{ fontSize: 11, color: theme.colors.statusSuccess }}>● {running}</Text>}
         {showHostChip ? (
           <View
             style={{
@@ -1257,6 +1301,7 @@ const ProjectPickerRow = memo(function ProjectPickerRow({
 });
 
 interface FocusSidebarViewProps extends PluginSidebarViewProps {
+  workspaceLayout: (id: string) => PluginWorkspaceLayout;
   onSelectDefault: () => void;
 }
 
@@ -1265,6 +1310,7 @@ export function FocusSidebarView({
   layout,
   active,
   navigation,
+  workspaceLayout,
   onSelectDefault,
 }: FocusSidebarViewProps) {
   const { t } = useTranslation(messages);
@@ -1299,10 +1345,8 @@ export function FocusSidebarView({
   const [query, setQuery] = useState("");
   const [selectedHostId, setSelectedHostId] = useState<string | null>(null);
   const [selectedLabel, setSelectedLabel] = useState<string | null>(null);
-  const [expandedKeys, setExpandedKeys] = useState<ReadonlySet<string>>(() => new Set());
-  const [collapsedSections, setCollapsedSections] = useState<ReadonlySet<string>>(
-    () => new Set<string>(["older"]),
-  );
+  const tree = useSidebarTree(active, appearanceSettingsValues);
+  const projectLimit = Number(appearanceSettingsValues.projectLimit);
   const [editingWs, setEditingWs] = useState<PluginWorkspaceSnapshot | null>(null);
   const [touchMenuWs, setTouchMenuWs] = useState<PluginWorkspaceSnapshot | null>(null);
   const [bulkModalOpen, setBulkModalOpen] = useState(false);
@@ -1368,6 +1412,57 @@ export function FocusSidebarView({
     return map;
   }, [projectRefs]);
 
+  const groups = useAgents(useMemo(() => ({
+    where: (a: PluginAgentSnapshot) => !a.background,
+    groupBy: (a: PluginAgentSnapshot) => ({ key: a.workspace.key, title: a.workspaceId }),
+    orderBy: (a: PluginAgentSnapshot, b: PluginAgentSnapshot) =>
+      agentPriority(a) - agentPriority(b) || b.lastActivityAt.localeCompare(a.lastActivityAt),
+  }), []));
+  // Layouts are scoped to this plugin installation. Never guess another host's tabs.
+  const layouts = useMemo(() => {
+    const result = new Map<string, PluginWorkspaceLayout>();
+    for (const group of groups) {
+      const first = group.items[0];
+      if (!first || !group.title) continue;
+      try {
+        if (paseo.agents.ref(first.id).address.serverId === first.hostId) {
+          result.set(group.key, workspaceLayout(group.title));
+        }
+      } catch { /* disconnected host */ }
+    }
+    return result;
+  }, [groups, paseo, workspaceLayout, hosts]);
+  const [revision, setRevision] = useState(0);
+  useEffect(() => {
+    const refresh = () => setRevision((n) => n + 1);
+    const cleanups = Array.from(layouts.values(), (layout) => layout.subscribe(refresh));
+    return () => cleanups.forEach((unsubscribe) => unsubscribe());
+  }, [layouts]);
+  const openByWorkspace = useMemo(() => {
+    const result = new Map<string, readonly AgentRef[]>();
+    for (const group of groups) {
+      const layout = layouts.get(group.key);
+      if (!layout) continue;
+      const tabs = agentTabs(layout);
+      result.set(group.key, group.items.filter((ref) => tabs.has(ref.id)));
+    }
+    return result;
+  }, [groups, layouts, revision]);
+  const searchGroups = useAgents(useMemo(() => ({
+    where: (a: PluginAgentSnapshot) => Boolean(normalizedQuery) && !a.background &&
+      getAgentDisplayTitle(a).toLowerCase().includes(normalizedQuery),
+    groupBy: (a: PluginAgentSnapshot) => a.workspace.key,
+    orderBy: ["lastActivityAt", "desc"] as const,
+  }), [normalizedQuery]));
+  const matches = useMemo(() => {
+    const result = new Map<string, readonly AgentRef[]>();
+    for (const group of searchGroups) {
+      const keys = new Set(group.items.map((ref) => ref.key));
+      const found = openByWorkspace.get(group.key)?.filter((ref) => keys.has(ref.key));
+      if (found?.length) result.set(group.key, found);
+    }
+    return result;
+  }, [searchGroups, openByWorkspace]);
   const bucketQuery = useMemo(
     () => ({
       ...(selectedHostId ? { hosts: [selectedHostId] } : {}),
@@ -1376,23 +1471,29 @@ export function FocusSidebarView({
         if (selectedLabel && !ws.labels.includes(selectedLabel)) return false;
         if (normalizedQuery) {
           const hostLabel = hostLabelById.get(ws.hostId) ?? ws.hostId;
-          if (!matchesWorkspaceQuery(ws, hostLabel, normalizedQuery)) return false;
+          if (!matches.has(ws.ref.key) && !matchesWorkspaceQuery(ws, hostLabel, normalizedQuery)) return false;
         }
         return true;
       },
-      orderBy: (a: PluginWorkspaceSnapshot, b: PluginWorkspaceSnapshot) =>
-        compareWorkspaces(a, b, timeBasis),
+      orderBy: (a: PluginWorkspaceSnapshot, b: PluginWorkspaceSnapshot) => {
+        if (groupMode === "project" && Boolean(a.pinnedAt) !== Boolean(b.pinnedAt)) return a.pinnedAt ? -1 : 1;
+        return compareWorkspaces(a, b, timeBasis);
+      },
       groupBy: (ws: PluginWorkspaceSnapshot) => {
         if (groupMode === "project") {
-          if (isLiveIndicator(ws.indicator)) return "live";
-          if (ws.pinnedAt) return "pinned";
           return { key: `proj:${ws.project.key}`, title: ws.projectDisplayName };
         }
         return classifyWorkspaceBucket(ws, nowMs, timeBasis);
       },
     }),
-    [selectedHostId, selectedLabel, normalizedQuery, hostLabelById, nowMs, timeBasis, groupMode],
+    [selectedHostId, selectedLabel, normalizedQuery, matches, hostLabelById, nowMs, timeBasis, groupMode],
   );
+  const statuses = useWorkspaces(useMemo(() => ({
+    ...bucketQuery,
+    where: (ws: PluginWorkspaceSnapshot) => groupMode === "project" && bucketQuery.where(ws) && isLiveIndicator(ws.indicator),
+    groupBy: (ws: PluginWorkspaceSnapshot) => `${ws.indicator === "running" ? "running" : "pending"}:${ws.project.key}`,
+  }), [bucketQuery, groupMode]));
+  const counts = new Map(statuses.map((g) => [g.key, g.items.length]));
   const bucketGroups = useWorkspaces(bucketQuery);
 
   const bucketsByKey = useMemo(() => {
@@ -1424,23 +1525,25 @@ export function FocusSidebarView({
   const older30dRefs = useWorkspaces(older30dQuery);
   const olderAllRefs = bucketsByKey.get("older") ?? [];
 
-  const handleToggleExpand = useCallback((key: string) => {
-    setExpandedKeys((prev) => {
-      const next = new Set(prev);
-      if (next.has(key)) next.delete(key);
-      else next.add(key);
-      return next;
-    });
-  }, []);
+  const rowOptions = (key: string) => ({
+    isExpanded: matches.has(key) || tree.workspaces.includes(key),
+    openAgents: openByWorkspace.get(key) ?? [],
+    onCloseTab: (ref: AgentRef) => {
+      const layout = layouts.get(key);
+      if (!layout) return;
+      try {
+        const tabId = agentTabs(layout).get(ref.id);
+        if (tabId) layout.close(tabId);
+      } catch (err) { toast.error(getErrorMessage(err)); }
+    },
+    matchedAgents: matches.get(key),
+    agentLimit: Number(appearanceSettingsValues.agentLimit),
+    prioritizeActive: appearanceSettingsValues.followActive,
+    fullAgents: tree.full.includes(key),
+    onMore: tree.toggleFull,
+    onToggleExpand: tree.toggleWorkspace,
+  });
 
-  const handleToggleSection = useCallback((sectionKey: string) => {
-    setCollapsedSections((prev) => {
-      const next = new Set(prev);
-      if (next.has(sectionKey)) next.delete(sectionKey);
-      else next.add(sectionKey);
-      return next;
-    });
-  }, []);
 
   const handleOpenProject = useCallback(
     (ref: ProjectRef) => {
@@ -1644,6 +1747,13 @@ export function FocusSidebarView({
             <Icon name="Plus" size={14} color={theme.colors.foregroundMuted} />
           </Pressable>
 
+          {!normalizedQuery && (
+            <Pressable accessibilityLabel={t("collapseAll")} hitSlop={5}
+              onPress={() => tree.collapse(groupMode === "time")}
+              style={{ padding: 6 }}>
+              <Icon name="ChevronsDownUp" size={15} color={theme.colors.foregroundMuted} />
+            </Pressable>
+          )}
           <Pressable
             accessibilityLabel={t("appearanceButton")}
             onPress={() => setAppearanceModalOpen(true)}
@@ -1863,18 +1973,18 @@ export function FocusSidebarView({
           <>
             {(groupMode === "time"
               ? BUCKET_ORDER
-              : (["live", "pinned"] as const)
+              : []
             ).map((bucketKey) => {
               const refs = bucketsByKey.get(bucketKey);
               if (!refs || refs.length === 0) return null;
 
               const isCollapsed =
-                !normalizedQuery && collapsedSections.has(bucketKey);
+                !normalizedQuery && tree.collapsedBuckets.includes(bucketKey);
 
               return (
                 <View key={bucketKey} style={{ marginBottom: 8 }}>
                   <Pressable
-                    onPress={() => handleToggleSection(bucketKey)}
+                    onPress={() => tree.toggleBucket(bucketKey)}
                     style={{
                       flexDirection: "row",
                       alignItems: "center",
@@ -1940,13 +2050,12 @@ export function FocusSidebarView({
                           showHostChip={showHostChip}
                           isActive={active.workspace?.key === ref.key}
                           activeAgentKey={active.agent?.key ?? null}
-                          isExpanded={expandedKeys.has(ref.key)}
+                          {...rowOptions(ref.key)}
                           isCompactLayout={layout.compact}
                           nowMs={nowMs}
                           timeBasis={timeBasis}
                           theme={theme}
                           appearance={appearance}
-                          onToggleExpand={handleToggleExpand}
                           onOpenWorkspace={navigation.openWorkspace}
                           onOpenAgent={navigation.openAgent}
                           onTogglePin={(ws) => {
@@ -1968,8 +2077,10 @@ export function FocusSidebarView({
               ? projectGroups.map((group) => {
                   const rawProjKey = group.key.slice("proj:".length);
                   const projRef = projectRefByKey.get(rawProjKey);
-                  const isCollapsed =
-                    !normalizedQuery && collapsedSections.has(group.key);
+                  const isCollapsed = !normalizedQuery && !tree.projects.includes(group.key);
+                  const full = tree.full.includes(group.key);
+                  const rows = isCollapsed ? [] : previewRows(group.items, projectLimit, full || !!normalizedQuery,
+                    appearanceSettingsValues.followActive ? active.workspace?.key : null);
                   const firstWsHostId = group.items[0]?.hostId ?? projRef?.hostId ?? "";
                   const projHostLabel =
                     hostLabelById.get(firstWsHostId) ?? firstWsHostId;
@@ -1981,17 +2092,19 @@ export function FocusSidebarView({
                           projectRef={projRef}
                           fallbackTitle={group.title ?? rawProjKey}
                           count={group.items.length}
+                          running={counts.get(`running:${rawProjKey}`) ?? 0}
+                          pending={counts.get(`pending:${rawProjKey}`) ?? 0}
                           hostLabel={projHostLabel}
                           showHostChip={showHostChip}
                           isCollapsed={isCollapsed}
                           theme={theme}
                           appearance={appearance}
-                          onToggle={() => handleToggleSection(group.key)}
+                          onToggle={() => tree.toggleProject(group.key)}
                           onCreateWorkspace={handleOpenProject}
                         />
                       ) : (
                         <Pressable
-                          onPress={() => handleToggleSection(group.key)}
+                          onPress={() => tree.toggleProject(group.key)}
                           style={{
                             flexDirection: "row",
                             alignItems: "center",
@@ -2021,7 +2134,7 @@ export function FocusSidebarView({
                       )}
 
                       {!isCollapsed
-                        ? group.items.map((ref) => (
+                        ? rows.map((ref) => (
                             <WorkspaceRow
                               key={ref.key}
                               workspaceRef={ref}
@@ -2030,13 +2143,12 @@ export function FocusSidebarView({
                               hideProjectName
                               isActive={active.workspace?.key === ref.key}
                               activeAgentKey={active.agent?.key ?? null}
-                              isExpanded={expandedKeys.has(ref.key)}
+                              {...rowOptions(ref.key)}
                               isCompactLayout={layout.compact}
                               nowMs={nowMs}
                               timeBasis={timeBasis}
                               theme={theme}
                               appearance={appearance}
-                              onToggleExpand={handleToggleExpand}
                               onOpenWorkspace={navigation.openWorkspace}
                               onOpenAgent={navigation.openAgent}
                               onTogglePin={(ws) => {
@@ -2050,6 +2162,13 @@ export function FocusSidebarView({
                             />
                           ))
                         : null}
+                      {!isCollapsed && !normalizedQuery && group.items.length > projectLimit ? (
+                        <Pressable onPress={() => tree.toggleFull(group.key)} style={{ paddingLeft: 24, paddingVertical: 6 }}>
+                          <Text style={{ color: theme.colors.foregroundMuted, fontSize: appearance.metaFontSize }}>
+                            {full ? t("showLess") : t("moreProjects", { count: group.items.length - projectLimit })}
+                          </Text>
+                        </Pressable>
+                      ) : null}
                     </View>
                   );
                 })

@@ -197,6 +197,18 @@ export function getWorkspaceIndicatorColor(
   }
 }
 
+export function agentPriority(agent: PluginAgentSnapshot) {
+  if (agent.attentionReason === "permission" || agent.status === "error" || agent.attentionReason === "error") return 0;
+  if (agent.status === "running" || agent.status === "initializing") return 1;
+  return 2;
+}
+
+export function previewRows<T extends { key: string }>(items: readonly T[], limit: number, full: boolean, active?: string | null) {
+  const index = active ? items.findIndex((item) => item.key === active) : -1;
+  const ordered = index > 0 ? [items[index]!, ...items.slice(0, index), ...items.slice(index + 1)] : items;
+  return full ? ordered : ordered.slice(0, limit);
+}
+
 export function getAgentDotColor(
   agent: PluginAgentSnapshot,
   theme: PluginTheme,

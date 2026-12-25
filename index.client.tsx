@@ -38,6 +38,7 @@ export default function contribute(client: PluginClientContext) {
     return (
       <FocusSidebarView
         {...props}
+        workspaceLayout={client.workspaceLayout}
         onSelectDefault={() => {
           void client.sidebarView.selectDefault();
         }}

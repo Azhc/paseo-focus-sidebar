@@ -11,6 +11,7 @@ import {
   SettingsCard,
   SettingsInput,
   SettingsSection,
+  SettingsSwitch,
   SettingsSelect,
   useToast,
 } from "@getpaseo/plugin/client/ui";
@@ -79,6 +80,19 @@ export function AppearanceSettingsControls({
 
   return (
     <View style={{ gap: 12 }}>
+      <SettingsSection title={t("treeDisplay")}>
+        <SettingsCard>
+          {(["projectLimit", "agentLimit"] as const).map((key) => (
+            <SettingsSelect key={key} label={t(key)} value={values[key]} disabled={disabled}
+              options={Array.from({ length: 10 }, (_, i) => ({ label: String(i + 1), value: String(i + 1) }))}
+              onValueChange={(value) => void updateField(key, value)} />
+          ))}
+          {(["singleProject", "singleWorkspace", "followActive", "rememberTree"] as const).map((key) => (
+            <SettingsSwitch key={key} label={t(key)} value={values[key]} disabled={disabled}
+              onValueChange={(value) => void updateField(key, value)} />
+          ))}
+        </SettingsCard>
+      </SettingsSection>
       <SettingsSection title={t("settingsSectionDisplay")}>
         <SettingsCard>
           <SettingsSelect<SidebarDensity>
