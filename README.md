@@ -18,7 +18,7 @@ A high-density, cross-host focus workspace sidebar plugin for [Paseo](https://pa
   - **Line 1**: Status indicator dot, single-line title, and relative time — hovering on desktop swaps to inline **Pin/Unpin**, **Rename & Labels**, and two-step safe **Archive** actions (with a touch action sheet on compact/mobile layouts).
   - **Line 2**: Host badge (when multiple hosts are connected), project name, custom group labels, and an interactive **Agent dot-matrix pill**.
 - **Inline Agent Expansion**:
-  - Expand the badge to switch between open chats or use × to invoke Paseo's native tab close action. Only the host rendering the sidebar exposes tab layouts. Other hosts show workspaces only.
+  - Expand the badge to switch between open chats or use × to invoke Paseo's native tab close action. Only the host rendering the sidebar exposes tab layouts. When the layout is unavailable, recent chats remain searchable and can be opened. On other hosts, × asks for confirmation before archiving the conversation and its child agents. If the local layout is unavailable, × leaves the conversation unchanged.
   - Preview three workspaces per project and three chats per workspace by default. Adjust each limit from 1 to 10 in settings.
 - **Cross-Host & Label Filtering**:
   - Instant search across title, project, host, branch, and labels, plus wrapping host filter pills (with live online indicators) and custom label filter pills.

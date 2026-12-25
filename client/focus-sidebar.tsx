@@ -98,8 +98,10 @@ const AgentDot = memo(function AgentDot({
 });
 
 function agentTabs(layout: PluginWorkspaceLayout) {
+  const { panes, tabs } = layout.get();
+  if (!panes.length && !tabs.length) return null;
   const ids = new Map<string, string>();
-  for (const tab of layout.get().tabs) {
+  for (const tab of tabs) {
     if (tab.panelId === "paseo/agent" && typeof tab.params.agentId === "string") {
       ids.set(tab.params.agentId, tab.id);
     }
@@ -114,7 +116,7 @@ interface AgentSubRowProps {
   nowMs: number;
   theme: PluginTheme;
   appearance: ResolvedAppearance;
-  onCloseTab: (ref: AgentRef) => void;
+  onCloseTab?: (ref: AgentRef) => void;
   onSelect: (ref: AgentRef) => void;
 }
 
@@ -130,8 +132,36 @@ const AgentSubRow = memo(function AgentSubRow({
   const agent = useAgent(agentRef);
   const { t } = useTranslation(messages);
   const [hovered, setHovered] = useState(false);
+  const paseo = usePaseo();
+  const toast = useToast();
+  const hosts = useHosts();
+  const [confirm, setConfirm] = useState(false);
+  const [busy, setBusy] = useState(false);
 
   if (!agent) return null;
+
+  async function requestArchive(confirmed: boolean) {
+    if (busy) return;
+    try {
+      // A missing layout alone does not establish that the conversation is remote.
+      const localId = paseo.agents.ref(agentRef.id).address.serverId;
+      if (!localId || localId === agentRef.hostId) {
+        toast.error(t("noChatLayout"));
+        return;
+      }
+      if (!confirmed) {
+        setConfirm(true);
+        return;
+      }
+      setBusy(true);
+      await paseo.agents.ref(agentRef).archive();
+      setConfirm(false);
+    } catch (err) {
+      toast.error(getErrorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  }
 
   const dotColor = getAgentDotColor(agent, theme);
   const title = getAgentDisplayTitle(agent);
@@ -220,10 +250,29 @@ const AgentSubRow = memo(function AgentSubRow({
         </Text>
       ) : null}
     </Pressable>
-    <Pressable accessibilityRole="button" accessibilityLabel={t("closeChat")} hitSlop={4}
-      style={{ padding: 4 }} onPress={() => onCloseTab(agentRef)}>
+    <Pressable accessibilityRole="button" accessibilityLabel={onCloseTab ? t("closeChat") : t("archiveChat")}
+      disabled={busy} hitSlop={4} style={{ padding: 4 }}
+      onPress={() => onCloseTab ? onCloseTab(agentRef) : requestArchive(false)}>
       <Icon name="X" size={13} color={theme.colors.foregroundMuted} />
     </Pressable>
+    {confirm && !onCloseTab && (
+      <Modal open title={t("archiveChat")} onOpenChange={(open) => { if (!busy) setConfirm(open); }}>
+        <Modal.Content>
+          <Text style={{ color: theme.colors.foreground }}>{title}</Text>
+          <Text style={{ color: theme.colors.foregroundMuted, marginVertical: 12 }}>
+            {t("archiveChatWarning", { host: hosts.find((h) => h.serverId === agentRef.hostId)?.label || agentRef.hostId })}
+          </Text>
+          <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: 20 }}>
+            <Pressable disabled={busy} onPress={() => setConfirm(false)}>
+              <Text style={{ color: theme.colors.foreground }}>{t("cancel")}</Text>
+            </Pressable>
+            <Pressable disabled={busy} onPress={() => requestArchive(true)}>
+              <Text style={{ color: theme.colors.statusDanger }}>{t("archiveChat")}</Text>
+            </Pressable>
+          </View>
+        </Modal.Content>
+      </Modal>
+    )}
     </View>
   );
 });
@@ -237,7 +286,7 @@ interface WorkspaceRowProps {
   activeAgentKey: string | null;
   isExpanded: boolean;
   openAgents: readonly AgentRef[];
-  onCloseTab: (ref: AgentRef) => void;
+  onCloseTab?: (ref: AgentRef) => void;
   agentLimit: number;
   prioritizeActive: boolean;
   fullAgents: boolean;
@@ -1444,10 +1493,21 @@ export function FocusSidebarView({
       const layout = layouts.get(group.key);
       if (!layout) continue;
       const tabs = agentTabs(layout);
-      result.set(group.key, group.items.filter((ref) => tabs.has(ref.id)));
+      if (tabs) result.set(group.key, group.items.filter((ref) => tabs.has(ref.id)));
     }
     return result;
   }, [groups, layouts, revision]);
+  // A known layout with zero chat tabs stays empty. Only unknown layouts use recent chats.
+  const recentGroups = useAgents(useMemo(() => ({
+    where: (a: PluginAgentSnapshot) => !a.background && !openByWorkspace.has(a.workspace.key),
+    groupBy: (a: PluginAgentSnapshot) => a.workspace.key,
+    orderBy: ["lastActivityAt", "desc"] as const,
+  }), [openByWorkspace]));
+  const visibleByWorkspace = useMemo(() => {
+    const result = new Map(openByWorkspace);
+    for (const group of recentGroups) result.set(group.key, group.items);
+    return result;
+  }, [openByWorkspace, recentGroups]);
   const searchGroups = useAgents(useMemo(() => ({
     where: (a: PluginAgentSnapshot) => Boolean(normalizedQuery) && !a.background &&
       getAgentDisplayTitle(a).toLowerCase().includes(normalizedQuery),
@@ -1458,11 +1518,11 @@ export function FocusSidebarView({
     const result = new Map<string, readonly AgentRef[]>();
     for (const group of searchGroups) {
       const keys = new Set(group.items.map((ref) => ref.key));
-      const found = openByWorkspace.get(group.key)?.filter((ref) => keys.has(ref.key));
+      const found = visibleByWorkspace.get(group.key)?.filter((ref) => keys.has(ref.key));
       if (found?.length) result.set(group.key, found);
     }
     return result;
-  }, [searchGroups, openByWorkspace]);
+  }, [searchGroups, visibleByWorkspace]);
   const bucketQuery = useMemo(
     () => ({
       ...(selectedHostId ? { hosts: [selectedHostId] } : {}),
@@ -1527,13 +1587,14 @@ export function FocusSidebarView({
 
   const rowOptions = (key: string) => ({
     isExpanded: matches.has(key) || tree.workspaces.includes(key),
-    openAgents: openByWorkspace.get(key) ?? [],
-    onCloseTab: (ref: AgentRef) => {
+    openAgents: visibleByWorkspace.get(key) ?? [],
+    onCloseTab: !layouts.has(key) ? undefined : (ref: AgentRef) => {
       const layout = layouts.get(key);
       if (!layout) return;
       try {
-        const tabId = agentTabs(layout).get(ref.id);
+        const tabId = agentTabs(layout)?.get(ref.id);
         if (tabId) layout.close(tabId);
+        else toast.error(t("noChatLayout"));
       } catch (err) { toast.error(getErrorMessage(err)); }
     },
     matchedAgents: matches.get(key),

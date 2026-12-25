@@ -8,7 +8,7 @@ Switch between **By Time** and **By Project** in the top bar. Paseo remembers yo
 
 Each workspace renders as a clean two-line row matched to Paseo's native soft sidebar contrast:
 - **Line 1**: Status indicator dot, single-line title, and relative activity time. On desktop web, hovering reveals quick actions for **Pin/Unpin**, **Rename & Labels**, and a two-step safe **Archive** button; on compact/touch layouts, a row menu opens the same actions.
-- **Line 2**: Host pill (when multiple hosts are connected), project name (hidden inside project groups to avoid repetition), custom group labels, and an interactive **Agent dot-matrix badge** showing open chat tabs on the host rendering the sidebar. Click a chat to switch to it or × to invoke Paseo’s native close action. Other hosts show workspaces only.
+- **Line 2**: Host pill (when multiple hosts are connected), project name (hidden inside project groups to avoid repetition), custom group labels, and an interactive **Agent dot-matrix badge** showing open chat tabs on the host rendering the sidebar. Click a chat to switch to it or × to invoke Paseo’s native close action. Other hosts list recent conversations. On those hosts, × asks for confirmation before archiving the selected conversation and its child agents.
 
 Projects preview three workspaces and workspaces preview three chats by default. Adjust each limit from 1 to 10, expand the rest on demand, or collapse all lists.
 
