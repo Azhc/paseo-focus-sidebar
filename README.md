@@ -9,16 +9,17 @@ A high-density, cross-host focus workspace sidebar plugin for [Paseo](https://pa
 ## Features
 
 - **Paseo-Native By Time / By Project Switcher**:
-  - Switch seamlessly between **By Time** and **By Project** using a native Paseo-style segmented control (persisted in host settings), while **Live / Attention** and **Pinned** always stay anchored at the top.
+  - The device remembers your view. **By Time** puts live and pinned workspaces first.
   - **By Time mode**: Organizes remaining workspaces into **Today**, **Last 7 Days**, and **Older** (collapsed by default and auto-expanded when searching), with a **Clean up** modal for batch-archiving unpinned idle workspaces (`> 30 days` or all `Older`).
-  - **By Project mode**: Groups remaining workspaces by project with native Paseo `ProjectIcon` headers, collapse toggles, and a per-project **`+`** button to launch a new workspace directly in that project.
+  - **By Project mode**: Groups all workspaces by project with native Paseo `ProjectIcon` headers, collapse toggles, and a per-project **`+`** button to launch a new workspace directly in that project.
 - **Quick `+` New Workspace Picker**:
   - Click **`+`** in the top bar to search across all connected hosts' projects and open Paseo's native New Workspace screen pre-selected to any project (`navigation.openProject`).
 - **Compact Two-Line Rows Matching Paseo's Native Contrast**:
   - **Line 1**: Status indicator dot, single-line title, and relative time — hovering on desktop swaps to inline **Pin/Unpin**, **Rename & Labels**, and two-step safe **Archive** actions (with a touch action sheet on compact/mobile layouts).
   - **Line 2**: Host badge (when multiple hosts are connected), project name, custom group labels, and an interactive **Agent dot-matrix pill**.
 - **Inline Agent Expansion**:
-  - Click any workspace's Agent dot-matrix pill to expand all agents inside that workspace in place and jump directly to any agent.
+  - Expand the badge to switch between open chats or use × to invoke Paseo's native tab close action. Only the host rendering the sidebar exposes tab layouts. Other hosts show workspaces only.
+  - Preview three workspaces per project and three chats per workspace by default. Adjust each limit from 1 to 10 in settings.
 - **Cross-Host & Label Filtering**:
   - Instant search across title, project, host, branch, and labels, plus wrapping host filter pills (with live online indicators) and custom label filter pills.
 - **Customizable Typography & Display**:
