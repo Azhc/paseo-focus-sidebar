@@ -34,14 +34,16 @@ export default function contribute(client: PluginClientContext) {
     );
   }
 
+  const handleSelectDefault = () => {
+    void client.sidebarView.selectDefault();
+  };
+
   function BoundFocusSidebarView(props: PluginSidebarViewProps) {
     return (
       <FocusSidebarView
         {...props}
         workspaceLayout={client.workspaceLayout}
-        onSelectDefault={() => {
-          void client.sidebarView.selectDefault();
-        }}
+        onSelectDefault={handleSelectDefault}
       />
     );
   }

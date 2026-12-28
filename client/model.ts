@@ -54,8 +54,16 @@ export function parseIsoMs(iso: string | null | undefined): number {
   return Number.isFinite(parsed) ? parsed : 0;
 }
 
+export type WorkspaceTimingFields = Pick<
+  PluginWorkspaceSnapshot,
+  "createdAt" | "lastPromptAt" | "statusEnteredAt"
+>;
+
+export type WorkspaceBucketFields = WorkspaceTimingFields &
+  Pick<PluginWorkspaceSnapshot, "indicator" | "pinnedAt">;
+
 export function getWorkspaceActivityMs(
-  ws: PluginWorkspaceSnapshot,
+  ws: WorkspaceTimingFields,
   basis: SidebarTimeBasis = "lastPrompt",
 ): number {
   if (basis === "created") {
@@ -82,7 +90,7 @@ export function getStartOfLocalDayMs(nowMs: number): number {
 }
 
 export function classifyWorkspaceBucket(
-  ws: PluginWorkspaceSnapshot,
+  ws: WorkspaceBucketFields,
   nowMs: number,
   basis: SidebarTimeBasis = "lastPrompt",
 ): WorkspaceBucketKey {
@@ -221,7 +229,10 @@ export function keepChatOrder<T extends { key: string }>(
     else if (started.has(ref.key)) resumed.push(ref);
     else rest.push(retained[index++]);
   }
-  return resumed.length ? [...resumed, ...rest] : rest;
+  const next = resumed.length ? [...resumed, ...rest] : rest;
+  return next.length === previous.length && next.every((item, i) => item === previous[i])
+    ? previous
+    : next;
 }
 
 export function getAgentDotColor(

@@ -1,5 +1,25 @@
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Modal as Overlay, Platform, Pressable, Text, View, useWindowDimensions, type ViewStyle } from "react-native";
+import {
+  memo,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type MutableRefObject,
+} from "react";
+import {
+  Modal as Overlay,
+  Platform,
+  Pressable,
+  StyleSheet,
+  Text,
+  View,
+  useWindowDimensions,
+  type TextStyle,
+  type ViewStyle,
+} from "react-native";
 import {
   useAgent,
   useAgents,
@@ -26,8 +46,12 @@ import {
   TextInput,
   useToast,
 } from "@getpaseo/plugin/client/ui";
-import { useSidebarTree } from "./sidebar-tree";
-import type { SidebarGroupMode, SidebarTimeBasis } from "../shared/settings";
+import {
+  useSidebarTree,
+  type ActiveFollowSnapshot,
+  type SidebarTreeBridge,
+} from "./sidebar-tree";
+import type { AppearanceSettings, SidebarGroupMode, SidebarTimeBasis } from "../shared/settings";
 import { resolveAppearance, type ResolvedAppearance } from "./appearance";
 import { messages } from "./i18n";
 import {
@@ -54,6 +78,77 @@ import {
 } from "./settings-screen";
 
 const IS_WEB = Platform.OS === "web";
+const WEB_INPUT_RESET = IS_WEB
+  ? ({ outlineColor: "transparent", outlineWidth: 0, outlineStyle: "solid" } as const)
+  : {};
+
+// Frozen single-property inline hints preserved for DOM layout & E2E button matching.
+const WS_TITLE_BTN_INLINE = { minWidth: 0 } as const;
+const AGENT_BTN_INLINE = { paddingLeft: 10, paddingRight: 5 } as const;
+
+const EMPTY_AGENTS: readonly AgentRef[] = Object.freeze([]);
+const EMPTY_MATCHES: ReadonlyMap<string, readonly AgentRef[]> = new Map();
+const EMPTY_COUNTS: ReadonlyMap<string, number> = new Map();
+
+const S = StyleSheet.create({
+  flex1: { flex: 1 },
+  flex1Min0: { flex: 1, minHeight: 0 },
+  compactPickerOverlay: { position: "absolute", top: 0, right: 0, bottom: 0, left: 0, zIndex: 10 },
+  rootPureBlack: { backgroundColor: "#0f1012" },
+  rootTransparent: { backgroundColor: "transparent" },
+  minH36: { minHeight: 36 },
+  minH24: { minHeight: 24 },
+  rowCenter: { flexDirection: "row", alignItems: "center" },
+  rowCenterGap2: { flexDirection: "row", alignItems: "center", gap: 2 },
+  rowCenterGap3: { flexDirection: "row", alignItems: "center", gap: 3 },
+  rowCenterGap4: { flexDirection: "row", alignItems: "center", gap: 4 },
+  rowCenterGap5: { flexDirection: "row", alignItems: "center", gap: 5 },
+  rowCenterGap6: { flexDirection: "row", alignItems: "center", gap: 6 },
+  rowCenterGap8: { flexDirection: "row", alignItems: "center", gap: 8 },
+  rowCenterBetween: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
+  wsCardBase: { paddingRight: 8, borderRadius: 8, gap: 2 },
+  wsTitleBtn: { flex: 1, flexDirection: "row", alignItems: "center", gap: 8 },
+  wsDotWrap: { width: 12, height: 12, marginLeft: -2, alignItems: "center", justifyContent: "center", borderRadius: 6 },
+  wsDot: { width: 6, height: 6, borderRadius: 3 },
+  wsActionBtn: { alignItems: "center", justifyContent: "center", overflow: "hidden" },
+  wsCountPill: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 3, paddingHorizontal: 5.5, paddingVertical: 2, borderRadius: 99 },
+  wsSubRow: { flexDirection: "row", alignItems: "center", gap: 5, paddingLeft: 18, paddingRight: 3 },
+  wsTagWrap: { paddingHorizontal: 5, paddingVertical: 0.5, borderRadius: 4, flexShrink: 1, minWidth: 0 },
+  agentRowBase: { flexDirection: "row", alignItems: "center", marginHorizontal: 8, borderRadius: 7 },
+  agentBtnBase: { flexDirection: "row", alignItems: "center", flex: 1, minWidth: 0, gap: 8 },
+  agentDotWrap: { width: 11, height: 11, marginLeft: -2, borderRadius: 99, alignItems: "center", justifyContent: "center", flexShrink: 0 },
+  agentDot: { width: 5.5, height: 5.5, borderRadius: 99 },
+  agentCloseCompact: { padding: 13 },
+  agentCloseDesktop: { padding: 8 },
+  headerBox: { paddingHorizontal: 10, paddingVertical: 8, gap: 7, borderBottomWidth: 1 },
+  iconBtn26: { width: 26, height: 26, borderRadius: 6, alignItems: "center", justifyContent: "center" },
+  searchWrap: { flexDirection: "row", alignItems: "center", gap: 7, paddingLeft: 9, paddingRight: 5, borderRadius: 7, borderWidth: 1 },
+  filterBtn: { width: 22, height: 22, borderRadius: 5, alignItems: "center", justifyContent: "center" },
+  pillWrap: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 5 },
+  hostDot: { width: 5, height: 5, borderRadius: 99, opacity: 0.85 },
+  bucketRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: 12, paddingVertical: 5 },
+  bulkChip: { paddingHorizontal: 6, paddingVertical: 2, borderRadius: 5, borderWidth: 1 },
+  moreRow: { paddingLeft: 24, paddingVertical: 6, marginBottom: 8 },
+  emptyBox: { padding: 24, alignItems: "center" },
+  listContent: { paddingTop: 6, paddingBottom: 18 },
+  pickerBody: { flex: 1, minHeight: 0, paddingTop: 12 },
+  pickerHeader: { flexDirection: "row", gap: 10, alignItems: "center", paddingHorizontal: 14, marginBottom: 10 },
+  pickerSearchWrap: { flexDirection: "row", alignItems: "center", gap: 7, borderRadius: 7, borderWidth: 1, marginHorizontal: 12, paddingHorizontal: 10 },
+  pickerTabs: { flexDirection: "row", alignItems: "center", paddingHorizontal: 12, paddingTop: 8, paddingBottom: 8, gap: 4, borderBottomWidth: 1 },
+  pickerSectionHeader: { height: 28, paddingHorizontal: 16, justifyContent: "center" },
+  pickerListContent: { paddingTop: 4, paddingBottom: 10 },
+  pickerCloseDesktop: { position: "absolute", top: 12, right: 14, padding: 5, borderRadius: 6 },
+  pickerPanelBase: { position: "absolute", borderRadius: 12, borderWidth: 1, shadowColor: "#000000", shadowRadius: 26, shadowOffset: { width: 0, height: 10 }, elevation: 10 },
+  segTrack: { flexDirection: "row", alignItems: "center", borderRadius: 7, padding: 2, gap: 2 },
+  segOpt: { flex: 1, height: 25, borderRadius: 5.5, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 5, borderWidth: 1 },
+  segLightShadow: { shadowColor: "#000000", shadowOffset: { width: 0, height: 1 }, shadowRadius: 2, shadowOpacity: 0.06, elevation: 1 },
+  projHeaderRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: 10, paddingVertical: 5, marginHorizontal: 4, borderRadius: 6, gap: 6 },
+  projHeaderLeft: { flex: 1, flexDirection: "row", alignItems: "center", gap: 6, overflow: "hidden" },
+  projPlusBtn: { width: 22, height: 22, borderRadius: 5, alignItems: "center", justifyContent: "center", flexShrink: 0 },
+  statusDot: { width: 5.5, height: 5.5, borderRadius: 99 },
+  shrink0: { flexShrink: 0 },
+  shrink1: { flexShrink: 1 },
+});
 
 function withAlpha(hexOrColor: string, alpha: number, fallback: string): string {
   const m = /^#([0-9a-f]{6})$/i.exec(hexOrColor.trim());
@@ -64,9 +159,36 @@ function withAlpha(hexOrColor: string, alpha: number, fallback: string): string 
   return `rgba(${r}, ${g}, ${b}, ${alpha})`;
 }
 
+function isLightHex(hexOrColor: string): boolean {
+  const m = /^#([0-9a-f]{6})$/i.exec(hexOrColor.trim());
+  if (!m) return false;
+  const r = parseInt(m[1].slice(0, 2), 16);
+  const g = parseInt(m[1].slice(2, 4), 16);
+  const b = parseInt(m[1].slice(4, 6), 16);
+  return (r * 299 + g * 587 + b * 114) / 1000 > 150;
+}
+
 function getErrorMessage(err: unknown): string {
   if (err instanceof Error && err.message) return err.message;
   return String(err);
+}
+
+type WebDomNode = {
+  contains: (other: unknown) => boolean;
+  addEventListener: (type: string, listener: (e: { target?: unknown }) => void) => void;
+  removeEventListener: (type: string, listener: (e: { target?: unknown }) => void) => void;
+};
+
+type WebDomGlobals = {
+  addEventListener?: (type: string, listener: (e: { target?: unknown }) => void) => void;
+  removeEventListener?: (type: string, listener: (e: { target?: unknown }) => void) => void;
+  requestAnimationFrame?: (cb: () => void) => number;
+  cancelAnimationFrame?: (id: number) => void;
+  document?: { activeElement?: unknown; body?: unknown };
+};
+
+function isWebDomNode(value: unknown): value is WebDomNode {
+  return typeof value === "object" && value !== null && "contains" in value && "addEventListener" in value;
 }
 
 function agentTabs(layout: PluginWorkspaceLayout) {
@@ -81,16 +203,440 @@ function agentTabs(layout: PluginWorkspaceLayout) {
   return ids;
 }
 
+// ---------------------------------------------------------------------------
+// Per-key SelectionStore so active/selected changes re-render ONLY 1-2 rows.
+// ---------------------------------------------------------------------------
+type SelectionChannel = "activeWorkspace" | "selectedWorkspace" | "activeAgent";
 
+class SelectionStore {
+  private values: Record<SelectionChannel, string | null>;
+  private listeners: Record<SelectionChannel, Map<string, Set<() => void>>> = {
+    activeWorkspace: new Map(),
+    selectedWorkspace: new Map(),
+    activeAgent: new Map(),
+  };
+
+  constructor(initial: Record<SelectionChannel, string | null>) {
+    this.values = { ...initial };
+  }
+
+  get(channel: SelectionChannel, key: string): boolean {
+    return this.values[channel] === key;
+  }
+
+  set(channel: SelectionChannel, next: string | null): void {
+    const prev = this.values[channel];
+    if (prev === next) return;
+    this.values[channel] = next;
+    const map = this.listeners[channel];
+    if (prev) {
+      const set = map.get(prev);
+      if (set) {
+        for (const fn of set) fn();
+      }
+    }
+    if (next) {
+      const set = map.get(next);
+      if (set) {
+        for (const fn of set) fn();
+      }
+    }
+  }
+
+  subscribe(channel: SelectionChannel, key: string, listener: () => void): () => void {
+    const map = this.listeners[channel];
+    let set = map.get(key);
+    if (!set) {
+      set = new Set();
+      map.set(key, set);
+    }
+    set.add(listener);
+    return () => {
+      set.delete(listener);
+      if (set.size === 0) map.delete(key);
+    };
+  }
+}
+
+function useSelectionFlag(store: SelectionStore, channel: SelectionChannel, key: string): boolean {
+  return useSyncExternalStore(
+    useCallback((listener) => store.subscribe(channel, key, listener), [store, channel, key]),
+    () => store.get(channel, key),
+    () => store.get(channel, key),
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Live PickerDataStore so opening/closing ChatPicker never re-renders SidebarDataShell.
+// ---------------------------------------------------------------------------
+interface PickerLiveSnapshot {
+  visibleByWorkspace: ReadonlyMap<string, readonly AgentRef[]>;
+  layouts: ReadonlyMap<string, PluginWorkspaceLayout>;
+  hostLabelById: ReadonlyMap<string, string>;
+  appearance: ResolvedAppearance;
+  themeTokens: SidebarThemeTokens;
+  nowMs: number;
+}
+
+class PickerDataStore {
+  private snapshot: PickerLiveSnapshot | null = null;
+  private listeners = new Set<() => void>();
+
+  get(): PickerLiveSnapshot | null {
+    return this.snapshot;
+  }
+
+  publish(next: PickerLiveSnapshot): void {
+    const prev = this.snapshot;
+    if (
+      prev &&
+      prev.visibleByWorkspace === next.visibleByWorkspace &&
+      prev.layouts === next.layouts &&
+      prev.hostLabelById === next.hostLabelById &&
+      prev.appearance === next.appearance &&
+      prev.themeTokens === next.themeTokens &&
+      prev.nowMs === next.nowMs
+    ) {
+      return;
+    }
+    this.snapshot = next;
+    for (const fn of this.listeners) fn();
+  }
+
+  subscribe(listener: () => void): () => void {
+    this.listeners.add(listener);
+    return () => {
+      this.listeners.delete(listener);
+    };
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Stable theme, appearance, and precomputed row styles
+// ---------------------------------------------------------------------------
+function useStableTheme(theme: PluginTheme): PluginTheme {
+  const ref = useRef(theme);
+  const prev = ref.current;
+  if (prev !== theme) {
+    const a = prev.colors;
+    const b = theme.colors;
+    const same =
+      prev.fontSize?.base === theme.fontSize?.base &&
+      a.surface0 === b.surface0 &&
+      a.surface1 === b.surface1 &&
+      a.surface2 === b.surface2 &&
+      a.foreground === b.foreground &&
+      a.foregroundMuted === b.foregroundMuted &&
+      a.accent === b.accent &&
+      a.accentForeground === b.accentForeground &&
+      a.border === b.border &&
+      a.statusDanger === b.statusDanger &&
+      a.statusSuccess === b.statusSuccess &&
+      a.statusWarning === b.statusWarning;
+    if (!same) {
+      ref.current = theme;
+    }
+  }
+  return ref.current;
+}
+
+function useStableAppearance(settings: AppearanceSettings, theme: PluginTheme): ResolvedAppearance {
+  const { fontSize, density, textTone, fontPreset, customFont, labelStyle } = settings;
+  const fg = theme.colors.foreground;
+  const hostBase = theme.fontSize?.base;
+  return useMemo(
+    () =>
+      resolveAppearance(
+        {
+          ...settings,
+          fontSize,
+          density,
+          textTone,
+          fontPreset,
+          customFont,
+          labelStyle,
+        },
+        theme,
+      ),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [fontSize, density, textTone, fontPreset, customFont, labelStyle, fg, hostBase],
+  );
+}
+
+interface SidebarThemeTokens {
+  isLight: boolean;
+  isPureBlack: boolean;
+  softSurface: string;
+  softBorder: string;
+  dividerColor: string;
+  searchBorderIdle: string;
+  searchBorderFocus: string;
+  filterActiveBg: string;
+  newWsBg: string;
+  wsActiveBg: string;
+  wsHoverBg: string;
+  wsCountPillBg: string;
+  wsTagBg: string;
+  agentActiveBg: string;
+  agentHoverBg: string;
+  panelBg: string;
+  panelBorder: string;
+  pickerSearchBg: string;
+  pickerSearchFocusBorder: string;
+  pickerTabActiveBg: string;
+  pillSelectedBorder: string;
+  pillSelectedBg: string;
+  // Precomputed text & container styles reused by all rows
+  wsCardMargins: ViewStyle;
+  wsCardMarginsSpacer: ViewStyle;
+  wsTitleNormal: TextStyle;
+  wsTitleHighlighted: TextStyle;
+  wsDetailText: TextStyle;
+  wsHostText: TextStyle;
+  wsProjectText: TextStyle;
+  wsTimeText: TextStyle;
+  wsSepText: TextStyle;
+  wsTagTextNormal: TextStyle;
+  wsTagTextHighlighted: TextStyle;
+  wsCountTextNormal: TextStyle;
+  wsCountTextPill: TextStyle;
+  wsWarnText: TextStyle;
+  agentTitleNormal: TextStyle;
+  agentTitleActive: TextStyle;
+  agentMetaTime: TextStyle;
+  agentMetaStatusBase: TextStyle;
+}
+
+function buildSidebarThemeTokens(theme: PluginTheme, appearance: ResolvedAppearance): SidebarThemeTokens {
+  const c = theme.colors;
+  const isLight = isLightHex(c.surface0);
+  const isPureBlack = c.surface0.toLowerCase() === "#000000";
+  const metaBase: TextStyle = {
+    fontSize: appearance.metaFontSize,
+    fontFamily: appearance.fontFamily,
+    fontWeight: "400",
+  };
+  const detailText: TextStyle = {
+    ...metaBase,
+    color: c.foreground,
+    opacity: appearance.detailOpacity,
+  };
+  const wsCardBase: ViewStyle = {
+    marginHorizontal: appearance.rowMarginHorizontal,
+    paddingLeft: appearance.rowPaddingHorizontal,
+    paddingVertical: Math.max(5, appearance.rowPaddingVertical - 1),
+  };
+  let panelBg = c.surface1;
+  if (isPureBlack) {
+    panelBg = "#141619";
+  } else if (isLight) {
+    panelBg = c.surface0;
+  }
+
+  return {
+    isLight,
+    isPureBlack,
+    softSurface: withAlpha(c.foreground, 0.045, c.surface1),
+    softBorder: withAlpha(c.foreground, isLight ? 0.08 : 0.07, c.border),
+    dividerColor: withAlpha(c.foreground, isLight ? 0.07 : 0.06, "transparent"),
+    searchBorderIdle: withAlpha(c.foreground, isLight ? 0.06 : 0.05, "transparent"),
+    searchBorderFocus: withAlpha(c.foreground, 0.22, c.border),
+    filterActiveBg: withAlpha(c.foreground, isLight ? 0.09 : 0.12, c.surface2),
+    newWsBg: withAlpha(c.foreground, isLight ? 0.065 : 0.075, c.surface2),
+    wsActiveBg: withAlpha(c.foreground, isLight ? 0.065 : 0.06, c.surface2),
+    wsHoverBg: withAlpha(c.foreground, 0.038, c.surface1),
+    wsCountPillBg: withAlpha(c.foreground, 0.055, c.surface2),
+    wsTagBg: withAlpha(c.foreground, isLight ? 0.055 : 0.06, c.surface2),
+    agentActiveBg: withAlpha(c.foreground, isLight ? 0.065 : 0.07, c.surface2),
+    agentHoverBg: withAlpha(c.foreground, isLight ? 0.038 : 0.04, c.surface1),
+    panelBg,
+    panelBorder: withAlpha(c.foreground, isLight ? 0.12 : 0.11, c.border),
+    pickerSearchBg: withAlpha(c.foreground, isLight ? 0.045 : 0.05, c.surface2),
+    pickerSearchFocusBorder: withAlpha(c.foreground, 0.24, c.border),
+    pickerTabActiveBg: withAlpha(c.foreground, isLight ? 0.08 : 0.11, c.surface2),
+    pillSelectedBorder: withAlpha(c.foreground, 0.18, c.border),
+    pillSelectedBg: withAlpha(c.foreground, isLight ? 0.08 : 0.1, c.surface2),
+    wsCardMargins: { ...wsCardBase, marginBottom: 2 },
+    wsCardMarginsSpacer: { ...wsCardBase, marginBottom: 10 },
+    wsTitleNormal: {
+      flexShrink: 1,
+      fontSize: appearance.titleFontSize,
+      lineHeight: appearance.titleLineHeight,
+      fontFamily: appearance.fontFamily,
+      color: c.foreground,
+      fontWeight: "500",
+      opacity: Math.min(1, appearance.titleOpacity + 0.08),
+    },
+    wsTitleHighlighted: {
+      flexShrink: 1,
+      fontSize: appearance.titleFontSize,
+      lineHeight: appearance.titleLineHeight,
+      fontFamily: appearance.fontFamily,
+      color: c.foreground,
+      fontWeight: "600",
+      opacity: appearance.titleActiveOpacity,
+    },
+    wsDetailText: detailText,
+    wsHostText: { ...detailText, flexShrink: 0, maxWidth: "42%" },
+    wsProjectText: { ...detailText, flexShrink: 1 },
+    wsTimeText: { ...detailText, marginLeft: "auto", fontVariant: ["tabular-nums"] },
+    wsSepText: { ...metaBase, color: c.foreground, opacity: appearance.detailOpacity * 0.65 },
+    wsTagTextNormal: { ...detailText, opacity: Math.min(1, appearance.detailOpacity + 0.05) },
+    wsTagTextHighlighted: { ...detailText, opacity: Math.min(1, appearance.detailOpacity + 0.1) },
+    wsCountTextNormal: {
+      ...detailText,
+      opacity: Math.min(1, appearance.detailOpacity + 0.05),
+      fontVariant: ["tabular-nums"],
+    },
+    wsCountTextPill: {
+      ...detailText,
+      opacity: Math.min(1, appearance.detailOpacity + 0.14),
+      fontVariant: ["tabular-nums"],
+    },
+    wsWarnText: { ...metaBase, fontWeight: "500", color: c.statusWarning },
+    agentTitleNormal: {
+      flex: 1,
+      fontSize: appearance.titleFontSize,
+      fontFamily: appearance.fontFamily,
+      color: c.foreground,
+      opacity: Math.min(1, appearance.titleOpacity + 0.05),
+      fontWeight: "400",
+    },
+    agentTitleActive: {
+      flex: 1,
+      fontSize: appearance.titleFontSize,
+      fontFamily: appearance.fontFamily,
+      color: c.foreground,
+      opacity: appearance.titleActiveOpacity,
+      fontWeight: "600",
+    },
+    agentMetaTime: {
+      fontSize: appearance.metaFontSize - 0.5,
+      fontFamily: appearance.fontFamily,
+      fontWeight: "400",
+      fontVariant: ["tabular-nums"],
+      color: c.foreground,
+      opacity: appearance.detailOpacity,
+      flexShrink: 0,
+    },
+    agentMetaStatusBase: {
+      fontSize: appearance.metaFontSize - 0.5,
+      fontFamily: appearance.fontFamily,
+      fontWeight: "500",
+      fontVariant: ["tabular-nums"],
+      opacity: 0.95,
+      flexShrink: 0,
+    },
+  };
+}
+
+interface AgentRowStrings {
+  justNow: string;
+  noChatLayout: string;
+  statusFailed: string;
+  statusNeedsInput: string;
+  statusRunning: string;
+  statusAttention: string;
+  closeChat: string;
+  archiveChat: string;
+  archiveChatWarning: string;
+  cancel: string;
+}
+
+type TranslateFn = ReturnType<typeof useTranslation<typeof messages.resources.en>>["t"];
+
+function useStableAgentStrings(t: TranslateFn, host: string): AgentRowStrings {
+  const ref = useRef<AgentRowStrings | null>(null);
+  const next: AgentRowStrings = {
+    justNow: t("justNow"),
+    noChatLayout: t("noChatLayout"),
+    statusFailed: t("statusFailed"),
+    statusNeedsInput: t("statusNeedsInput"),
+    statusRunning: t("statusRunning"),
+    statusAttention: t("statusAttention"),
+    closeChat: t("closeChat"),
+    archiveChat: t("archiveChat"),
+    archiveChatWarning: t("archiveChatWarning", { host }),
+    cancel: t("cancel"),
+  };
+  const prev = ref.current;
+  if (
+    prev &&
+    prev.justNow === next.justNow &&
+    prev.noChatLayout === next.noChatLayout &&
+    prev.statusFailed === next.statusFailed &&
+    prev.statusNeedsInput === next.statusNeedsInput &&
+    prev.statusRunning === next.statusRunning &&
+    prev.statusAttention === next.statusAttention &&
+    prev.closeChat === next.closeChat &&
+    prev.archiveChat === next.archiveChat &&
+    prev.archiveChatWarning === next.archiveChatWarning &&
+    prev.cancel === next.cancel
+  ) {
+    return prev;
+  }
+  ref.current = next;
+  return next;
+}
+
+interface WorkspaceRowStrings {
+  justNow: string;
+  secPinned: string;
+  moreActions: string;
+  statusNeedsInput: string;
+  openChats: (count: number) => string;
+  openChatsSample: string;
+}
+
+function useStableWorkspaceStrings(t: TranslateFn): WorkspaceRowStrings {
+  const tRef = useRef(t);
+  tRef.current = t;
+  const openChats = useCallback((count: number) => tRef.current("openChats", { count }), []);
+  const ref = useRef<WorkspaceRowStrings | null>(null);
+  const justNow = t("justNow");
+  const secPinned = t("secPinned");
+  const moreActions = t("moreActions");
+  const statusNeedsInput = t("statusNeedsInput");
+  const openChatsSample = t("openChats", { count: 0 });
+  const prev = ref.current;
+  if (
+    prev &&
+    prev.justNow === justNow &&
+    prev.secPinned === secPinned &&
+    prev.moreActions === moreActions &&
+    prev.statusNeedsInput === statusNeedsInput &&
+    prev.openChatsSample === openChatsSample
+  ) {
+    return prev;
+  }
+  const next: WorkspaceRowStrings = {
+    justNow,
+    secPinned,
+    moreActions,
+    statusNeedsInput,
+    openChats,
+    openChatsSample,
+  };
+  ref.current = next;
+  return next;
+}
+
+// ---------------------------------------------------------------------------
+// AgentSubRow
+// ---------------------------------------------------------------------------
 interface AgentSubRowProps {
   rowHeight: number;
   compact: boolean;
   agentRef: AgentRef;
-  isActive: boolean;
+  selectionStore: SelectionStore;
   nowMs: number;
   theme: PluginTheme;
-  appearance: ResolvedAppearance;
+  tokens: SidebarThemeTokens;
+  strings: AgentRowStrings;
   onCloseTab?: (ref: AgentRef) => void;
+  onCheckRemoteArchive: (ref: AgentRef) => boolean;
+  onArchiveRemote: (ref: AgentRef) => Promise<boolean>;
+  onConfirmChange?: (delta: 1 | -1) => void;
   onSelect: (ref: AgentRef) => void;
 }
 
@@ -98,43 +644,44 @@ const AgentSubRow = memo(function AgentSubRow({
   compact,
   rowHeight,
   agentRef,
-  isActive,
+  selectionStore,
   nowMs,
   theme,
-  appearance,
+  tokens,
+  strings,
   onCloseTab,
+  onCheckRemoteArchive,
+  onArchiveRemote,
+  onConfirmChange,
   onSelect,
 }: AgentSubRowProps) {
   const agent = useAgent(agentRef);
-  const { t } = useTranslation(messages);
+  const isActive = useSelectionFlag(selectionStore, "activeAgent", agentRef.key);
   const [hovered, setHovered] = useState(false);
-  const paseo = usePaseo();
-  const toast = useToast();
-  const hosts = useHosts();
   const [focused, setFocused] = useState(false);
   const [confirm, setConfirm] = useState(false);
   const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    if (!confirm || !onConfirmChange) return;
+    onConfirmChange(1);
+    return () => onConfirmChange(-1);
+  }, [confirm, onConfirmChange]);
 
   if (!agent) return null;
 
   async function requestArchive(confirmed: boolean) {
     if (busy) return;
-    try {
-      // A missing layout alone does not establish that the conversation is remote.
-      const localId = paseo.agents.ref(agentRef.id).address.serverId;
-      if (!localId || localId === agentRef.hostId) {
-        toast.error(t("noChatLayout"));
-        return;
-      }
-      if (!confirmed) {
+    if (!confirmed) {
+      if (onCheckRemoteArchive(agentRef)) {
         setConfirm(true);
-        return;
       }
-      setBusy(true);
-      await paseo.agents.ref(agentRef).archive();
-      setConfirm(false);
-    } catch (err) {
-      toast.error(getErrorMessage(err));
+      return;
+    }
+    setBusy(true);
+    try {
+      const ok = await onArchiveRemote(agentRef);
+      if (ok) setConfirm(false);
     } finally {
       setBusy(false);
     }
@@ -143,23 +690,21 @@ const AgentSubRow = memo(function AgentSubRow({
   const dotColor = getAgentDotColor(agent, theme);
   const title = getAgentDisplayTitle(agent);
   const lastMs = Date.parse(agent.lastActivityAt) || 0;
-  const rel = formatRelativeTime(lastMs, nowMs, t("justNow"));
+  const rel = formatRelativeTime(lastMs, nowMs, strings.justNow);
 
   let statusText = "";
   if (agent.status === "error" || agent.attentionReason === "error") {
-    statusText = t("statusFailed");
+    statusText = strings.statusFailed;
   } else if (agent.attentionReason === "permission") {
-    statusText = t("statusNeedsInput");
+    statusText = strings.statusNeedsInput;
   } else if (agent.status === "running" || agent.status === "initializing") {
-    statusText = t("statusRunning");
+    statusText = strings.statusRunning;
   } else if (agent.requiresAttention && agent.attentionReason === "finished") {
-    statusText = t("statusAttention");
+    statusText = strings.statusAttention;
   }
 
   const showClose = hovered || focused || compact || !IS_WEB;
   const metaText = statusText || rel;
-  const activeBg = withAlpha(theme.colors.foreground, 0.08, theme.colors.surface2);
-  const hoverBg = withAlpha(theme.colors.foreground, 0.045, theme.colors.surface1);
 
   const webHoverProps = IS_WEB
     ? ({
@@ -168,94 +713,114 @@ const AgentSubRow = memo(function AgentSubRow({
       } as Record<string, unknown>)
     : {};
 
+  let agentRowBg = "transparent";
+  if (isActive) {
+    agentRowBg = tokens.agentActiveBg;
+  } else if (hovered) {
+    agentRowBg = tokens.agentHoverBg;
+  }
+
   return (
-    <View {...webHoverProps} style={{ flexDirection: "row", alignItems: "center", height: rowHeight, marginHorizontal: 7, borderRadius: 7,
-      backgroundColor: isActive ? activeBg : hovered ? hoverBg : "transparent" }}>
-    <Pressable accessibilityRole="button" accessibilityLabel={title} accessibilityState={{ selected: isActive }}
-      onPress={() => onSelect(agentRef)}
-      style={{
-        flexDirection: "row",
-        alignItems: "center",
-        flex: 1,
-        minWidth: 0,
-        height: rowHeight,
-        paddingLeft: 10,
-        paddingRight: 5,
-        gap: 9,
-      }}
+    <View
+      {...webHoverProps}
+      style={[S.agentRowBase, { height: rowHeight, backgroundColor: agentRowBg }]}
     >
-      <View
-        style={{
-          width: 5,
-          height: 5,
-          borderRadius: 99,
-          backgroundColor: dotColor,
-          opacity: statusText ? 0.9 : 0.35,
-          flexShrink: 0,
-        }}
-      />
-      <Text
-        numberOfLines={1}
-        style={{
-          flex: 1,
-          fontSize: appearance.titleFontSize,
-          fontFamily: appearance.fontFamily,
-          color: theme.colors.foreground,
-          opacity: isActive ? appearance.titleActiveOpacity : appearance.titleOpacity,
-          fontWeight: isActive ? "500" : "400",
-        }}
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={title}
+        accessibilityState={{ selected: isActive }}
+        onPress={() => onSelect(agentRef)}
+        style={[S.agentBtnBase, { height: rowHeight }, AGENT_BTN_INLINE]}
       >
-        {title}
-      </Text>
-      {metaText ? (
+        <View
+          style={[
+            S.agentDotWrap,
+            {
+              backgroundColor: statusText
+                ? withAlpha(dotColor, tokens.isLight ? 0.16 : 0.22, "transparent")
+                : "transparent",
+            },
+          ]}
+        >
+          <View
+            style={[
+              S.agentDot,
+              {
+                backgroundColor: dotColor,
+                opacity: statusText ? 0.96 : 0.34,
+              },
+            ]}
+          />
+        </View>
         <Text
           numberOfLines={1}
-          style={{
-            fontSize: appearance.metaFontSize - 0.5,
-            fontFamily: appearance.fontFamily,
-            color: statusText ? dotColor : theme.colors.foreground,
-            opacity: statusText ? 0.9 : appearance.detailOpacity,
-            flexShrink: 0,
+          style={isActive ? tokens.agentTitleActive : tokens.agentTitleNormal}
+        >
+          {title}
+        </Text>
+        {metaText ? (
+          <Text
+            numberOfLines={1}
+            style={
+              statusText
+                ? [tokens.agentMetaStatusBase, { color: dotColor }]
+                : tokens.agentMetaTime
+            }
+          >
+            {metaText}
+          </Text>
+        ) : null}
+      </Pressable>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={onCloseTab ? strings.closeChat : strings.archiveChat}
+        disabled={busy}
+        onFocus={() => setFocused(true)}
+        onBlur={() => setFocused(false)}
+        style={[
+          compact ? S.agentCloseCompact : S.agentCloseDesktop,
+          { opacity: showClose ? 1 : 0 },
+        ]}
+        onPress={() => (onCloseTab ? onCloseTab(agentRef) : void requestArchive(false))}
+      >
+        <Icon name="X" size={13} color={theme.colors.foregroundMuted} />
+      </Pressable>
+      {confirm && !onCloseTab && (
+        <Modal
+          open
+          title={strings.archiveChat}
+          onOpenChange={(open) => {
+            if (!busy) setConfirm(open);
           }}
         >
-          {metaText}
-        </Text>
-      ) : null}
-    </Pressable>
-    <Pressable accessibilityRole="button" accessibilityLabel={onCloseTab ? t("closeChat") : t("archiveChat")}
-      disabled={busy} onFocus={() => setFocused(true)} onBlur={() => setFocused(false)}
-      style={{ padding: compact ? 13 : 8, opacity: showClose ? 1 : 0 }}
-      onPress={() => onCloseTab ? onCloseTab(agentRef) : requestArchive(false)}>
-      <Icon name="X" size={13} color={theme.colors.foregroundMuted} />
-    </Pressable>
-    {confirm && !onCloseTab && (
-      <Modal open title={t("archiveChat")} onOpenChange={(open) => { if (!busy) setConfirm(open); }}>
-        <Modal.Content>
-          <Text style={{ color: theme.colors.foreground }}>{title}</Text>
-          <Text style={{ color: theme.colors.foregroundMuted, marginVertical: 12 }}>
-            {t("archiveChatWarning", { host: hosts.find((h) => h.serverId === agentRef.hostId)?.label || agentRef.hostId })}
-          </Text>
-          <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: 20 }}>
-            <Pressable disabled={busy} onPress={() => setConfirm(false)}>
-              <Text style={{ color: theme.colors.foreground }}>{t("cancel")}</Text>
-            </Pressable>
-            <Pressable disabled={busy} onPress={() => requestArchive(true)}>
-              <Text style={{ color: theme.colors.statusDanger }}>{t("archiveChat")}</Text>
-            </Pressable>
-          </View>
-        </Modal.Content>
-      </Modal>
-    )}
+          <Modal.Content>
+            <Text style={{ color: theme.colors.foreground }}>{title}</Text>
+            <Text style={{ color: theme.colors.foregroundMuted, marginVertical: 12 }}>
+              {strings.archiveChatWarning}
+            </Text>
+            <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: 20 }}>
+              <Pressable disabled={busy} onPress={() => setConfirm(false)}>
+                <Text style={{ color: theme.colors.foreground }}>{strings.cancel}</Text>
+              </Pressable>
+              <Pressable disabled={busy} onPress={() => void requestArchive(true)}>
+                <Text style={{ color: theme.colors.statusDanger }}>{strings.archiveChat}</Text>
+              </Pressable>
+            </View>
+          </Modal.Content>
+        </Modal>
+      )}
     </View>
   );
 });
 
+// ---------------------------------------------------------------------------
+// WorkspaceRow
+// ---------------------------------------------------------------------------
 type ChatTarget = { ref: WorkspaceRef; x: number; y: number; search: string };
 
 interface WorkspaceRowProps {
   workspaceRef: WorkspaceRef;
-  isActive: boolean;
-  selected: boolean;
+  selectionStore: SelectionStore;
   count: number;
   needsPermission: boolean;
   host: string;
@@ -263,133 +828,319 @@ interface WorkspaceRowProps {
   nowMs: number;
   timeBasis: SidebarTimeBasis;
   compact: boolean;
+  spacerAfter?: boolean;
   theme: PluginTheme;
   appearance: ResolvedAppearance;
+  tokens: SidebarThemeTokens;
+  strings: WorkspaceRowStrings;
   onOpenWorkspace: (ref: WorkspaceRef) => void;
-  onChats: (x: number, y: number) => void;
+  onChats: (ref: WorkspaceRef, x: number, y: number) => void;
   onActions: (ws: PluginWorkspaceSnapshot) => void;
 }
 
 const WorkspaceRow = memo(function WorkspaceRow({
-  workspaceRef, isActive, selected, count, needsPermission, host, showProject, nowMs, timeBasis, compact, theme, appearance,
-  onOpenWorkspace, onChats, onActions,
+  workspaceRef,
+  selectionStore,
+  count,
+  needsPermission,
+  host,
+  showProject,
+  nowMs,
+  timeBasis,
+  compact,
+  spacerAfter,
+  theme,
+  appearance,
+  tokens,
+  strings,
+  onOpenWorkspace,
+  onChats,
+  onActions,
 }: WorkspaceRowProps) {
   const ws = useWorkspace(workspaceRef);
-  const { t } = useTranslation(messages);
+  const isActive = useSelectionFlag(selectionStore, "activeWorkspace", workspaceRef.key);
+  const selected = useSelectionFlag(selectionStore, "selectedWorkspace", workspaceRef.key);
   const [hovered, setHovered] = useState(false);
+  const [actionsFocused, setActionsFocused] = useState(false);
   const anchor = useRef<View>(null);
+
   if (!ws) return null;
+
   const title = getWorkspaceDisplayTitle(ws);
   const colors = theme.colors;
   const highlighted = selected || isActive;
   const dot = needsPermission ? colors.statusWarning : getWorkspaceIndicatorColor(ws.indicator, theme);
   const live = needsPermission || isLiveIndicator(ws.indicator);
-  const showActions = compact || hovered || !IS_WEB;
+  const showActions = hovered || actionsFocused || (compact && highlighted) || !IS_WEB;
+  const showCountPill = selected || hovered;
   const project = showProject ? ws.projectDisplayName : "";
   const [firstLabel] = ws.labels;
-  const relativeTime = formatRelativeTime(getWorkspaceActivityMs(ws, timeBasis), nowMs, t("justNow"));
-  const accessibleName = [title, ws.pinnedAt && t("secPinned"), host, project, ...ws.labels, relativeTime].filter(Boolean).join(" · ");
-  const meta = { fontSize: appearance.metaFontSize, fontFamily: appearance.fontFamily, fontWeight: "400" as const };
-  const detail = { ...meta, color: colors.foreground, opacity: appearance.detailOpacity };
-  const chipBg = withAlpha(colors.foreground, 0.06, colors.surface2);
-  const chip = { paddingHorizontal: 5, borderRadius: 4, backgroundColor: chipBg };
-  const chipText = { ...detail, opacity: appearance.detailOpacity + (highlighted ? 0.1 : 0.05) };
+  const relativeTime = formatRelativeTime(getWorkspaceActivityMs(ws, timeBasis), nowMs, strings.justNow);
+  const accessibleName = [title, ws.pinnedAt && strings.secPinned, host, project, ...ws.labels, relativeTime]
+    .filter(Boolean)
+    .join(" · ");
   const muted = colors.foregroundMuted;
+
+  let rowBg = "transparent";
+  if (highlighted) {
+    rowBg = tokens.wsActiveBg;
+  } else if (hovered) {
+    rowBg = tokens.wsHoverBg;
+  }
+
+  let actionWidth = 0;
+  if (showActions) {
+    actionWidth = compact ? 28 : 22;
+  }
+
   const openChats = () => {
-    if (compact || !anchor.current?.measureInWindow) return onChats(0, 0);
-    anchor.current.measureInWindow((x, y, width) => onChats(x + width, y));
+    if (compact || !anchor.current?.measureInWindow) {
+      onChats(workspaceRef, 0, 0);
+      return;
+    }
+    anchor.current.measureInWindow((x, y, width) => onChats(workspaceRef, x + width, y));
   };
+
+  const minHStyle = compact ? S.minH36 : S.minH24;
+
   return (
     <View
-      ref={anchor} collapsable={false}
+      ref={anchor}
+      collapsable={false}
       {...(IS_WEB ? { onMouseEnter: () => setHovered(true), onMouseLeave: () => setHovered(false) } : {})}
-      style={{ marginHorizontal: appearance.rowMarginHorizontal + 3, paddingLeft: appearance.rowPaddingHorizontal - 1,
-        paddingRight: 3, paddingVertical: Math.max(2, appearance.rowPaddingVertical - 4), borderRadius: 7,
-        borderWidth: 1, borderColor: highlighted ? withAlpha(colors.accent, 0.28, colors.border) : "transparent",
-        backgroundColor: highlighted ? withAlpha(colors.accent, 0.1, colors.surface2)
-          : hovered ? withAlpha(colors.foreground, 0.055, colors.surface1) : "transparent" }}>
-      <View style={{ flexDirection: "row", alignItems: "center" }}>
-        <Pressable accessibilityRole="button" accessibilityLabel={accessibleName} accessibilityState={{ selected: isActive }}
-          onPress={() => onOpenWorkspace(workspaceRef)} onLongPress={() => onActions(ws)}
-          style={{ flex: 1, minWidth: 0, minHeight: compact ? 40 : 26, flexDirection: "row", alignItems: "center", gap: 8 }}>
-          <View style={{ width: 12, height: 12, marginHorizontal: -3, alignItems: "center", justifyContent: "center",
-            borderRadius: 6, backgroundColor: live ? withAlpha(dot, 0.2, "transparent") : "transparent" }}>
-            <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: dot, opacity: live ? 1 : 0.55 }} />
+      style={[
+        S.wsCardBase,
+        spacerAfter ? tokens.wsCardMarginsSpacer : tokens.wsCardMargins,
+        { backgroundColor: rowBg },
+      ]}
+    >
+      <View style={S.rowCenterGap4}>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={accessibleName}
+          accessibilityState={{ selected: isActive }}
+          onPress={() => onOpenWorkspace(workspaceRef)}
+          onLongPress={() => onActions(ws)}
+          style={[S.wsTitleBtn, minHStyle, WS_TITLE_BTN_INLINE]}
+        >
+          <View
+            style={[
+              S.wsDotWrap,
+              {
+                backgroundColor: live
+                  ? withAlpha(dot, tokens.isLight ? 0.16 : 0.22, "transparent")
+                  : "transparent",
+              },
+            ]}
+          >
+            <View style={[S.wsDot, { backgroundColor: dot, opacity: live ? 1 : 0.34 }]} />
           </View>
-          <Text numberOfLines={1} style={{ flexShrink: 1, fontSize: appearance.titleFontSize, fontFamily: appearance.fontFamily,
-            color: colors.foreground, fontWeight: highlighted ? "600" : "500",
-            opacity: highlighted ? appearance.titleActiveOpacity : appearance.titleOpacity + 0.06 }}>{title}</Text>
+          <Text
+            numberOfLines={1}
+            style={highlighted ? tokens.wsTitleHighlighted : tokens.wsTitleNormal}
+          >
+            {title}
+          </Text>
           {ws.pinnedAt && <Icon name="Pin" size={11} color={muted} />}
         </Pressable>
-        <Pressable accessibilityRole="button" accessibilityLabel={t("moreActions")} onFocus={() => setHovered(true)}
-          onBlur={() => setHovered(false)} onPress={() => onActions(ws)}
-          style={{ padding: compact ? 9 : 4, minHeight: compact ? 40 : 26, justifyContent: "center", opacity: showActions ? 1 : 0 }}>
-          <Icon name="Ellipsis" size={15} color={muted} />
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={strings.moreActions}
+          onFocus={() => setActionsFocused(true)}
+          onBlur={() => setActionsFocused(false)}
+          onPress={() => onActions(ws)}
+          style={[S.wsActionBtn, minHStyle, { width: actionWidth, opacity: showActions ? 1 : 0 }]}
+        >
+          <Icon name="Ellipsis" size={14} color={muted} />
         </Pressable>
-        {count > 0 && <Pressable accessibilityRole="button"
-          accessibilityLabel={[t("openChats", { count }), needsPermission && t("statusNeedsInput")].filter(Boolean).join(" · ")}
-          onPress={openChats} style={{ flexDirection: "row", alignItems: "center", gap: 5, minHeight: compact ? 40 : 26 }}>
-          {needsPermission && <Text style={{ ...meta, color: colors.statusWarning }}>{t("statusNeedsInput")}</Text>}
-          <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 3, minWidth: 40,
-            paddingHorizontal: 6, paddingVertical: 2, borderRadius: 99, backgroundColor: chipBg }}>
-            <Text style={{ ...chipText, fontVariant: ["tabular-nums"] }}>{count}</Text>
-            <Icon name="ChevronRight" size={12} color={muted} />
-          </View>
-        </Pressable>}
+        {count > 0 && (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={[strings.openChats(count), needsPermission && strings.statusNeedsInput]
+              .filter(Boolean)
+              .join(" · ")}
+            onPress={openChats}
+            style={[S.rowCenterGap3, minHStyle]}
+          >
+            {needsPermission && <Text style={tokens.wsWarnText}>{strings.statusNeedsInput}</Text>}
+            <View
+              style={[
+                S.wsCountPill,
+                { backgroundColor: showCountPill ? tokens.wsCountPillBg : "transparent" },
+              ]}
+            >
+              <Text style={showCountPill ? tokens.wsCountTextPill : tokens.wsCountTextNormal}>
+                {count}
+              </Text>
+              <Icon name="ChevronRight" size={11} color={muted} />
+            </View>
+          </Pressable>
+        )}
       </View>
-      <Pressable onPress={() => onOpenWorkspace(workspaceRef)} accessible={false} focusable={false}
-        style={{ flexDirection: "row", alignItems: "center", gap: 4, paddingLeft: 14, paddingRight: 4 }}>
-        <View style={{ ...chip, flexShrink: 0, maxWidth: "40%" }}>
-          <Text numberOfLines={1} style={chipText}>{host}</Text>
-        </View>
-        {project ? <Text numberOfLines={1} style={{ ...detail, flexShrink: 1 }}>{project}</Text> : null}
-        {firstLabel ? <>
-          <View style={{ ...chip, flexShrink: 1, minWidth: 0,
-            backgroundColor: appearance.labelStyle === "tinted" ? withAlpha(getLabelColor(firstLabel), 0.12, chipBg) : chipBg }}>
-            <Text numberOfLines={1} style={chipText}>{firstLabel}</Text>
-          </View>
-          {ws.labels.length > 1 && <Text style={detail}>+{ws.labels.length - 1}</Text>}
-        </> : null}
-        {relativeTime ? <Text style={{ ...detail, marginLeft: "auto", fontVariant: ["tabular-nums"] }}>{relativeTime}</Text> : null}
+      <Pressable
+        onPress={() => onOpenWorkspace(workspaceRef)}
+        accessible={false}
+        focusable={false}
+        style={S.wsSubRow}
+      >
+        <Text numberOfLines={1} style={tokens.wsHostText}>
+          {host}
+        </Text>
+        {project ? (
+          <>
+            <Text style={tokens.wsSepText}>·</Text>
+            <Text numberOfLines={1} style={tokens.wsProjectText}>
+              {project}
+            </Text>
+          </>
+        ) : null}
+        {firstLabel ? (
+          <>
+            <View
+              style={[
+                S.wsTagWrap,
+                {
+                  backgroundColor:
+                    appearance.labelStyle === "tinted"
+                      ? withAlpha(
+                          getLabelColor(firstLabel),
+                          tokens.isLight ? 0.13 : 0.16,
+                          tokens.wsTagBg,
+                        )
+                      : tokens.wsTagBg,
+                },
+              ]}
+            >
+              <Text
+                numberOfLines={1}
+                style={highlighted ? tokens.wsTagTextHighlighted : tokens.wsTagTextNormal}
+              >
+                {firstLabel}
+              </Text>
+            </View>
+            {ws.labels.length > 1 && <Text style={tokens.wsDetailText}>+{ws.labels.length - 1}</Text>}
+          </>
+        ) : null}
+        {relativeTime ? <Text style={tokens.wsTimeText}>{relativeTime}</Text> : null}
       </Pressable>
     </View>
   );
 });
 
-function ChatPicker({ target, agents, compact, activeKey, onDismiss, onSelect, onCloseTab, theme, appearance, nowMs, host }: {
+// ---------------------------------------------------------------------------
+// ChatPicker
+// ---------------------------------------------------------------------------
+const ChatPicker = memo(function ChatPicker({
+  target,
+  pickerDataStore,
+  selectionStore,
+  compact,
+  onDismiss,
+  onSelect,
+  theme,
+}: {
   target: ChatTarget;
-  agents: readonly AgentRef[];
+  pickerDataStore: PickerDataStore;
+  selectionStore: SelectionStore;
   compact: boolean;
-  activeKey: string | null;
   onDismiss: () => void;
   onSelect: (ref: AgentRef) => void;
-  onCloseTab?: (ref: AgentRef) => void;
   theme: PluginTheme;
-  appearance: ResolvedAppearance;
-  nowMs: number;
-  host: string;
 }) {
+  const live = useSyncExternalStore(
+    useCallback((listener) => pickerDataStore.subscribe(listener), [pickerDataStore]),
+    () => pickerDataStore.get(),
+    () => pickerDataStore.get(),
+  );
   const ws = useWorkspace(target.ref);
   const { t } = useTranslation(messages);
+  const paseo = usePaseo();
+  const toast = useToast();
   const { width, height } = useWindowDimensions();
   const [text, setText] = useState(target.search);
   const [filter, setFilter] = useState<"all" | "0" | "1">("all");
   const [searchFocused, setSearchFocused] = useState(false);
+  const panelRef = useRef<View | null>(null);
+  const confirmRef = useRef(0);
+  const listRef = useRef<{ scrollToOffset?: (params: { offset: number; animated?: boolean }) => void } | null>(null);
+  const didMountRef = useRef(false);
+
+  const handleConfirmChange = useCallback((delta: 1 | -1) => {
+    confirmRef.current = Math.max(0, confirmRef.current + delta);
+  }, []);
+
+  useEffect(() => {
+    const g: WebDomGlobals = globalThis;
+    if (!IS_WEB || compact || !g.addEventListener || !g.removeEventListener) return;
+    const onWindowBlur = (e: { target?: unknown }) => {
+      if (e.target === globalThis && confirmRef.current === 0) onDismiss();
+    };
+    let frame = 0;
+    const rawNode: unknown = panelRef.current;
+    const node = isWebDomNode(rawNode) ? rawNode : null;
+    const onFocusOut = () => {
+      if (!g.requestAnimationFrame || !node) return;
+      g.cancelAnimationFrame?.(frame);
+      frame = g.requestAnimationFrame(() => {
+        if (confirmRef.current > 0) return;
+        const activeEl = g.document?.activeElement;
+        if (activeEl && activeEl !== g.document?.body && !node.contains(activeEl)) {
+          onDismiss();
+        }
+      });
+    };
+    g.addEventListener("blur", onWindowBlur);
+    node?.addEventListener("focusout", onFocusOut);
+    return () => {
+      g.cancelAnimationFrame?.(frame);
+      g.removeEventListener?.("blur", onWindowBlur);
+      node?.removeEventListener("focusout", onFocusOut);
+    };
+  }, [compact, onDismiss]);
+
+  const agents = live?.visibleByWorkspace.get(target.ref.key) ?? EMPTY_AGENTS;
+  const chatLayout = live?.layouts.get(target.ref.key);
+  const host = live?.hostLabelById.get(target.ref.hostId) ?? target.ref.hostId;
+  const appearance = live?.appearance;
+  const tokens = live?.themeTokens;
+  const nowMs = live?.nowMs ?? Date.now();
+
   const needle = text.trim().toLowerCase();
   const order = useMemo(() => new Map(agents.map((agent, index) => [agent.key, index])), [agents]);
-  const sections = useAgents(useMemo(() => ({
-    where: (a: PluginAgentSnapshot) => order.has(a.ref.key) &&
-      (filter === "all" || String(agentPriority(a)) === filter) &&
-      (!needle || getAgentDisplayTitle(a).toLowerCase().includes(needle)),
-    groupBy: (a: PluginAgentSnapshot) => String(agentPriority(a)),
-    orderBy: (a: PluginAgentSnapshot, b: PluginAgentSnapshot) => order.get(a.ref.key)! - order.get(b.ref.key)!,
-  }), [order, needle, filter]));
+  const sections = useAgents(
+    useMemo(
+      () => ({
+        hosts: [target.ref.hostId],
+        where: (a: PluginAgentSnapshot) =>
+          order.has(a.ref.key) &&
+          (filter === "all" || String(agentPriority(a)) === filter) &&
+          (!needle || getAgentDisplayTitle(a).toLowerCase().includes(needle)),
+        groupBy: (a: PluginAgentSnapshot) => String(agentPriority(a)),
+        orderBy: (a: PluginAgentSnapshot, b: PluginAgentSnapshot) =>
+          order.get(a.ref.key)! - order.get(b.ref.key)!,
+      }),
+      [target.ref.hostId, order, needle, filter],
+    ),
+  );
+
+  useEffect(() => {
+    if (!didMountRef.current) {
+      didMountRef.current = true;
+      return;
+    }
+    listRef.current?.scrollToOffset?.({ offset: 0, animated: false });
+  }, [filter, needle]);
+
   const colors = theme.colors;
   const muted = colors.foregroundMuted;
-  const rowHeight = compact ? 46 : appearance.subRowHeight + 10;
+  const rowHeight = compact ? 46 : (appearance?.subRowHeight ?? 27) + 10;
   const sectionHeight = 28;
+
   const list = useMemo(() => {
-    const rows: Array<{ key: string; offset: number; agent: AgentRef } | { key: string; offset: number; section: "0" | "1" | "2"; count: number }> = [];
+    const rows: Array<
+      | { key: string; offset: number; agent: AgentRef }
+      | { key: string; offset: number; section: "0" | "1" | "2"; count: number }
+    > = [];
     let offset = 0;
     let count = 0;
     for (const section of ["0", "1", "2"] as const) {
@@ -405,78 +1156,336 @@ function ChatPicker({ target, agents, compact, activeKey, onDismiss, onSelect, o
     }
     return { rows, count };
   }, [sections, rowHeight]);
-  const sectionTitle = { "0": t("chatNeedsYou"), "1": t("statusRunning"), "2": t("chatRecent") };
+
+  const rowStrings = useStableAgentStrings(t, host);
+  const rowStringsRef = useRef(rowStrings);
+  rowStringsRef.current = rowStrings;
+
+  const sectionTitle = useMemo(
+    () => ({ "0": t("chatNeedsYou"), "1": t("statusRunning"), "2": t("chatRecent") }),
+    [t],
+  );
+
+  const handleCloseTab = useMemo(() => {
+    if (!chatLayout) return undefined;
+    return (ref: AgentRef) => {
+      try {
+        const tabId = agentTabs(chatLayout)?.get(ref.id);
+        if (tabId) chatLayout.close(tabId);
+        else toast.error(rowStringsRef.current.noChatLayout);
+      } catch (err) {
+        toast.error(getErrorMessage(err));
+      }
+    };
+  }, [chatLayout, toast]);
+
+  const handleCheckRemoteArchive = useCallback(
+    (agentRef: AgentRef): boolean => {
+      try {
+        // A missing layout alone does not establish that the conversation is remote.
+        const localId = paseo.agents.ref(agentRef.id).address.serverId;
+        if (!localId || localId === agentRef.hostId) {
+          toast.error(rowStringsRef.current.noChatLayout);
+          return false;
+        }
+        return true;
+      } catch (err) {
+        toast.error(getErrorMessage(err));
+        return false;
+      }
+    },
+    [paseo, toast],
+  );
+
+  const handleArchiveRemote = useCallback(
+    async (agentRef: AgentRef): Promise<boolean> => {
+      try {
+        await paseo.agents.ref(agentRef).archive();
+        return true;
+      } catch (err) {
+        toast.error(getErrorMessage(err));
+        return false;
+      }
+    },
+    [paseo, toast],
+  );
+
+  const getChatItemLayout = useCallback(
+    (_: unknown, index: number) => {
+      const item = list.rows[index];
+      return {
+        index,
+        length: item && "section" in item ? sectionHeight : rowHeight,
+        offset: item?.offset ?? 0,
+      };
+    },
+    [list.rows, rowHeight],
+  );
+
+  const renderChatItem = useCallback(
+    ({ item }: { item: (typeof list.rows)[number] }) => {
+      if ("section" in item) {
+        let sectionColor = muted;
+        if (item.section === "0") {
+          sectionColor = colors.statusWarning;
+        } else if (item.section === "1") {
+          sectionColor = colors.statusSuccess;
+        }
+        return (
+          <View style={S.pickerSectionHeader}>
+            <Text accessibilityRole="header" style={{ fontSize: 11, fontWeight: "600", color: sectionColor }}>
+              {sectionTitle[item.section]} · {item.count}
+            </Text>
+          </View>
+        );
+      }
+      if (!tokens) return null;
+      return (
+        <AgentSubRow
+          agentRef={item.agent}
+          selectionStore={selectionStore}
+          compact={compact}
+          rowHeight={rowHeight}
+          nowMs={nowMs}
+          theme={theme}
+          tokens={tokens}
+          strings={rowStrings}
+          onSelect={onSelect}
+          onCloseTab={handleCloseTab}
+          onCheckRemoteArchive={handleCheckRemoteArchive}
+          onArchiveRemote={handleArchiveRemote}
+          onConfirmChange={handleConfirmChange}
+        />
+      );
+    },
+    [
+      muted,
+      colors.statusWarning,
+      colors.statusSuccess,
+      sectionTitle,
+      selectionStore,
+      compact,
+      rowHeight,
+      nowMs,
+      theme,
+      tokens,
+      rowStrings,
+      onSelect,
+      handleCloseTab,
+      handleCheckRemoteArchive,
+      handleArchiveRemote,
+      handleConfirmChange,
+    ],
+  );
+
+  if (!appearance || !tokens) return null;
+
   const panelWidth = Math.min(374, width - 24);
-  const panelHeight = Math.min(height - 24, 596, 158 + Math.max(4, agents.length) * rowHeight);
+  const panelHeight = Math.min(height - 24, 596, 162 + Math.max(4, agents.length) * rowHeight);
   const left = Math.max(12, Math.min(target.x + 14, width - panelWidth - 12));
   const top = Math.max(12, Math.min(target.y - 18, height - panelHeight - 12));
+
   const body = (
-    <View style={{ flex: 1, minHeight: 0, paddingTop: 12 }}>
-      <View style={{ flexDirection: "row", gap: 10, alignItems: "center", paddingHorizontal: 14, marginBottom: 12 }}>
-        {compact && <Pressable accessibilityRole="button" accessibilityLabel={t("backToList")} onPress={onDismiss} hitSlop={8} style={{ padding: 6 }}>
-          <Icon name="ArrowLeft" color={colors.foreground} size={18} />
-        </Pressable>}
-        <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
-          <Text numberOfLines={1} style={{ fontSize: 14, fontWeight: "600", color: colors.foreground }}>{ws ? getWorkspaceDisplayTitle(ws) : host}</Text>
-          <Text numberOfLines={1} style={{ fontSize: 11, fontWeight: "400", color: colors.foreground, opacity: appearance.detailOpacity }}>{[host, ws?.projectDisplayName, ws?.labels.join(", ")].filter(Boolean).join(" · ")}</Text>
+    <View style={S.pickerBody}>
+      <View style={S.pickerHeader}>
+        {compact && (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={t("backToList")}
+            onPress={onDismiss}
+            hitSlop={8}
+            style={{ padding: 6 }}
+          >
+            <Icon name="ArrowLeft" color={colors.foreground} size={18} />
+          </Pressable>
+        )}
+        <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+          <Text numberOfLines={1} style={{ fontSize: 14, fontWeight: "600", color: colors.foreground }}>
+            {ws ? getWorkspaceDisplayTitle(ws) : host}
+          </Text>
+          <Text
+            numberOfLines={1}
+            style={{
+              fontSize: 11,
+              fontWeight: "400",
+              color: colors.foreground,
+              opacity: appearance.detailOpacity,
+            }}
+          >
+            {[host, ws?.projectDisplayName, ws?.labels.join(", ")].filter(Boolean).join(" · ")}
+          </Text>
         </View>
-        {!compact && <Pressable accessibilityRole="button" accessibilityLabel={t("backToList")} onPress={onDismiss} hitSlop={6} style={{ padding: 5 }}>
-          <Icon name="X" color={muted} size={15} />
-        </Pressable>}
+        {!compact && <View style={{ width: 25 }} />}
       </View>
-      <View style={{ flexDirection: "row", alignItems: "center", gap: 7, backgroundColor: withAlpha(colors.foreground, 0.055, colors.surface2),
-        borderRadius: 7, borderWidth: 1, borderColor: searchFocused ? withAlpha(colors.accent, 0.6, colors.accent) : "transparent",
-        marginHorizontal: 12, paddingHorizontal: 10, height: compact ? 40 : 34 }}>
-        <Icon name="Search" size={14} color={muted} />
-        <TextInput onFocus={() => setSearchFocused(true)} onBlur={() => setSearchFocused(false)} autoFocus={!compact} value={text} onChangeText={setText} placeholder={t("chatSearch")} accessibilityLabel={t("chatSearch")}
-          placeholderTextColor={muted} style={{ flex: 1, minWidth: 0, color: colors.foreground, fontSize: 13, paddingVertical: 0, ...(IS_WEB ? { outlineColor: "transparent", outlineWidth: 0, outlineStyle: "solid" as const } : {}) }} />
-        {text ? <Pressable onPress={() => setText("")} accessibilityLabel={t("clearChatSearch")} hitSlop={6}><Icon name="X" size={14} color={muted} /></Pressable> : null}
+      <View
+        style={[
+          S.pickerSearchWrap,
+          {
+            backgroundColor: tokens.pickerSearchBg,
+            borderColor: searchFocused ? tokens.pickerSearchFocusBorder : tokens.dividerColor,
+            height: compact ? 38 : 32,
+          },
+        ]}
+      >
+        <Icon name="Search" size={13.5} color={muted} />
+        <TextInput
+          onFocus={() => setSearchFocused(true)}
+          onBlur={() => setSearchFocused(false)}
+          autoFocus={!compact}
+          value={text}
+          onChangeText={setText}
+          placeholder={t("chatSearch")}
+          accessibilityLabel={t("chatSearch")}
+          placeholderTextColor={muted}
+          style={{
+            flex: 1,
+            minWidth: 0,
+            color: colors.foreground,
+            fontSize: 12.5,
+            paddingVertical: 0,
+            ...WEB_INPUT_RESET,
+          }}
+        />
+        {text ? (
+          <Pressable onPress={() => setText("")} accessibilityLabel={t("clearChatSearch")} hitSlop={6}>
+            <Icon name="X" size={13.5} color={muted} />
+          </Pressable>
+        ) : null}
       </View>
-      <View style={{ flexDirection: "row", alignItems: "center", paddingHorizontal: 12, paddingVertical: 9, gap: 3 }}>
+      <View style={[S.pickerTabs, { borderBottomColor: tokens.dividerColor }]}>
         {(["all", "0", "1"] as const).map((id) => (
-          <Pressable key={id} accessibilityRole="button" accessibilityState={{ selected: filter === id }} onPress={() => setFilter(id)}
-            style={{ paddingHorizontal: 7, paddingVertical: compact ? 9 : 6, borderRadius: 6,
-              backgroundColor: filter === id ? withAlpha(colors.accent, 0.13, colors.surface2) : "transparent" }}>
-            <Text style={{ fontSize: 12, fontWeight: "500", color: filter === id ? colors.accent : muted }}>
+          <Pressable
+            key={id}
+            accessibilityRole="button"
+            accessibilityState={{ selected: filter === id }}
+            onPress={() => setFilter(id)}
+            style={{
+              paddingHorizontal: 8,
+              paddingVertical: compact ? 7 : 5,
+              borderRadius: 6,
+              backgroundColor: filter === id ? tokens.pickerTabActiveBg : "transparent",
+            }}
+          >
+            <Text
+              style={{
+                fontSize: 12,
+                fontWeight: filter === id ? "600" : "500",
+                color: filter === id ? colors.foreground : muted,
+              }}
+            >
               {id === "all" ? t("chatAll") : sectionTitle[id]}
             </Text>
           </Pressable>
         ))}
-        <Text style={{ flex: 1, textAlign: "right", fontSize: 11, color: muted }}>{list.count} / {agents.length}</Text>
+        <Text
+          style={{
+            flex: 1,
+            textAlign: "right",
+            fontSize: 11,
+            fontVariant: ["tabular-nums"],
+            color: colors.foreground,
+            opacity: appearance.detailOpacity,
+          }}
+        >
+          {list.count} / {agents.length}
+        </Text>
       </View>
-      <FlatList key={filter + ":" + needle} data={list.rows} keyExtractor={(item) => item.key}
-        style={{ flex: 1, minHeight: 0 }} contentContainerStyle={{ paddingBottom: 10 }} keyboardShouldPersistTaps="handled"
-        initialNumToRender={16} getItemLayout={(_, index) => {
-          const item = list.rows[index];
-          return { index, length: item && "section" in item ? sectionHeight : rowHeight, offset: item?.offset ?? 0 };
-        }}
-        ListEmptyComponent={<Text style={{ padding: 24, color: muted, textAlign: "center" }}>{t(agents.length ? "emptyChats" : "noAgents")}</Text>}
-        renderItem={({ item }) => "section" in item ? (
-          <View style={{ height: sectionHeight, paddingHorizontal: 14, justifyContent: "center" }}>
-            <Text accessibilityRole="header" style={{ fontSize: 11, fontWeight: "600",
-              color: item.section === "0" ? colors.statusWarning : item.section === "1" ? colors.statusSuccess : muted }}>
-              {sectionTitle[item.section]} · {item.count}
-            </Text>
-          </View>
-        ) : <AgentSubRow agentRef={item.agent} isActive={item.key === activeKey} compact={compact} rowHeight={rowHeight}
-          nowMs={nowMs} theme={theme} appearance={appearance} onSelect={onSelect} onCloseTab={onCloseTab} />} />
+      <FlatList
+        ref={listRef as never}
+        data={list.rows}
+        keyExtractor={(item) => item.key}
+        style={S.flex1Min0}
+        contentContainerStyle={S.pickerListContent}
+        keyboardShouldPersistTaps="handled"
+        initialNumToRender={compact ? 15 : 16}
+        maxToRenderPerBatch={compact ? 10 : 12}
+        windowSize={3}
+        getItemLayout={getChatItemLayout}
+        ListEmptyComponent={
+          <Text style={{ padding: 24, color: muted, textAlign: "center" }}>
+            {t(agents.length ? "emptyChats" : "noAgents")}
+          </Text>
+        }
+        renderItem={renderChatItem}
+      />
+      {!compact && (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={t("backToList")}
+          onPress={onDismiss}
+          hitSlop={6}
+          style={S.pickerCloseDesktop}
+        >
+          <Icon name="X" color={muted} size={15} />
+        </Pressable>
+      )}
     </View>
   );
-  if (compact) return body;
+
+  if (compact) {
+    return (
+      <View
+        style={[
+          S.compactPickerOverlay,
+          { backgroundColor: tokens.isPureBlack ? "#0f1012" : colors.surface0 },
+        ]}
+      >
+        {body}
+      </View>
+    );
+  }
+
+  const webBackdropProps = IS_WEB
+    ? ({
+        onClick: onDismiss,
+        onContextMenu: (e: { preventDefault?: () => void }) => {
+          e.preventDefault?.();
+          onDismiss();
+        },
+      } as Record<string, unknown>)
+    : {};
+
   return (
-    <Overlay transparent visible onRequestClose={onDismiss} animationType="none">
-      <View style={{ flex: 1 }}>
-        <Pressable accessibilityLabel={t("backToList")} onPress={onDismiss} style={{ flex: 1, backgroundColor: "rgba(0,0,0,0.12)" }} />
-        <View style={{ position: "absolute", left, top, width: panelWidth, height: panelHeight, borderRadius: 14,
-          borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface1,
-          shadowColor: "#000000", shadowOpacity: 0.24, shadowRadius: 22, shadowOffset: { width: 0, height: 9 }, elevation: 10 }}>
+    <Overlay
+      transparent
+      visible
+      onRequestClose={() => {
+        if (confirmRef.current === 0) onDismiss();
+      }}
+      animationType="none"
+    >
+      <View style={S.flex1}>
+        <View
+          {...webBackdropProps}
+          onStartShouldSetResponder={() => true}
+          onResponderRelease={onDismiss}
+          style={{ flex: 1, backgroundColor: "transparent" }}
+        />
+        <View
+          ref={panelRef}
+          style={[
+            S.pickerPanelBase,
+            {
+              left,
+              top,
+              width: panelWidth,
+              height: panelHeight,
+              borderColor: tokens.panelBorder,
+              backgroundColor: tokens.panelBg,
+              shadowOpacity: tokens.isLight ? 0.15 : 0.38,
+            },
+          ]}
+        >
           {body}
         </View>
       </View>
     </Overlay>
   );
-}
+});
 
+// ---------------------------------------------------------------------------
+// EditWorkspaceModal
+// ---------------------------------------------------------------------------
 interface EditWorkspaceModalProps {
   workspace: PluginWorkspaceSnapshot | null;
   availableLabels: readonly string[];
@@ -731,14 +1740,16 @@ function EditWorkspaceModal({
   );
 }
 
+// ---------------------------------------------------------------------------
+// PaseoSegmentedControl
+// ---------------------------------------------------------------------------
 interface SegmentedOption<V extends string> {
   readonly value: V;
   readonly label: string;
   readonly icon: string;
 }
 
-/** Matches Paseo's native SegmentedControl (surface2 track + surface0 bordered thumb). */
-function PaseoSegmentedControl<V extends string>({
+const PaseoSegmentedControl = memo(function PaseoSegmentedControl<V extends string>({
   options,
   value,
   onChange,
@@ -752,19 +1763,16 @@ function PaseoSegmentedControl<V extends string>({
   appearance: ResolvedAppearance;
 }) {
   const [hoveredValue, setHoveredValue] = useState<V | null>(null);
-  const hoverBg = withAlpha(theme.colors.foreground, 0.05, "transparent");
+  const isLight = isLightHex(theme.colors.surface0);
+  const trackBg = withAlpha(theme.colors.foreground, isLight ? 0.055 : 0.045, theme.colors.surface1);
+  const selectedBg = isLight
+    ? theme.colors.surface0
+    : withAlpha(theme.colors.foreground, 0.11, theme.colors.surface2);
+  const selectedBorder = withAlpha(theme.colors.foreground, isLight ? 0.09 : 0.08, "transparent");
+  const hoverBg = withAlpha(theme.colors.foreground, 0.04, "transparent");
 
   return (
-    <View
-      style={{
-        flexDirection: "row",
-        alignItems: "center",
-        backgroundColor: theme.colors.surface2,
-        borderRadius: 8,
-        padding: 2,
-        gap: 2,
-      }}
-    >
+    <View style={[S.segTrack, { backgroundColor: trackBg }]}>
       {options.map((opt) => {
         const selected = opt.value === value;
         const hovered = !selected && hoveredValue === opt.value;
@@ -775,35 +1783,25 @@ function PaseoSegmentedControl<V extends string>({
             } as Record<string, unknown>)
           : {};
 
+        let optBg = "transparent";
+        if (selected) {
+          optBg = selectedBg;
+        } else if (hovered) {
+          optBg = hoverBg;
+        }
+
         return (
           <Pressable
             key={opt.value}
             onPress={() => onChange(opt.value)}
-            style={{
-              flex: 1,
-              height: 26,
-              borderRadius: 6,
-              flexDirection: "row",
-              alignItems: "center",
-              justifyContent: "center",
-              gap: 5,
-              borderWidth: 1,
-              borderColor: selected ? theme.colors.border : "transparent",
-              backgroundColor: selected
-                ? theme.colors.surface0
-                : hovered
-                  ? hoverBg
-                  : "transparent",
-              ...(selected
-                ? {
-                    shadowColor: "#000000",
-                    shadowOffset: { width: 0, height: 1 },
-                    shadowRadius: 2,
-                    shadowOpacity: 0.14,
-                    elevation: 1,
-                  }
-                : {}),
-            }}
+            style={[
+              S.segOpt,
+              {
+                borderColor: selected ? selectedBorder : "transparent",
+                backgroundColor: optBg,
+              },
+              selected && isLight ? S.segLightShadow : null,
+            ]}
             {...webHoverProps}
           >
             <Icon
@@ -816,7 +1814,7 @@ function PaseoSegmentedControl<V extends string>({
               style={{
                 fontSize: appearance.metaFontSize + 0.5,
                 fontFamily: appearance.fontFamily,
-                fontWeight: selected ? "500" : "400",
+                fontWeight: selected ? "600" : "400",
                 color: selected ? theme.colors.foreground : theme.colors.foregroundMuted,
                 opacity: selected ? appearance.titleActiveOpacity : appearance.metaOpacity,
               }}
@@ -828,8 +1826,17 @@ function PaseoSegmentedControl<V extends string>({
       })}
     </View>
   );
-}
+}) as <V extends string>(props: {
+  options: readonly SegmentedOption<V>[];
+  value: V;
+  onChange: (next: V) => void;
+  theme: PluginTheme;
+  appearance: ResolvedAppearance;
+}) => React.ReactElement;
 
+// ---------------------------------------------------------------------------
+// ProjectSectionHeader & ProjectPickerRow
+// ---------------------------------------------------------------------------
 interface ProjectSectionHeaderProps {
   projectRef: ProjectRef;
   fallbackTitle: string;
@@ -841,7 +1848,8 @@ interface ProjectSectionHeaderProps {
   isCollapsed: boolean;
   theme: PluginTheme;
   appearance: ResolvedAppearance;
-  onToggle: () => void;
+  groupKey: string;
+  onToggle: (groupKey: string) => void;
   onCreateWorkspace: (ref: ProjectRef) => void;
 }
 
@@ -856,6 +1864,7 @@ const ProjectSectionHeader = memo(function ProjectSectionHeader({
   isCollapsed,
   theme,
   appearance,
+  groupKey,
   onToggle,
   onCreateWorkspace,
 }: ProjectSectionHeaderProps) {
@@ -884,29 +1893,11 @@ const ProjectSectionHeader = memo(function ProjectSectionHeader({
 
   return (
     <Pressable
-      onPress={onToggle}
-      style={{
-        flexDirection: "row",
-        alignItems: "center",
-        justifyContent: "space-between",
-        paddingHorizontal: 10,
-        paddingVertical: 5,
-        marginHorizontal: 4,
-        borderRadius: 6,
-        backgroundColor: hovered ? hoverBg : "transparent",
-        gap: 6,
-      }}
+      onPress={() => onToggle(groupKey)}
+      style={[S.projHeaderRow, { backgroundColor: hovered ? hoverBg : "transparent" }]}
       {...webHoverProps}
     >
-      <View
-        style={{
-          flex: 1,
-          flexDirection: "row",
-          alignItems: "center",
-          gap: 6,
-          overflow: "hidden",
-        }}
-      >
+      <View style={S.projHeaderLeft}>
         <Icon
           name={isCollapsed ? "ChevronRight" : "ChevronDown"}
           size={11}
@@ -937,30 +1928,35 @@ const ProjectSectionHeader = memo(function ProjectSectionHeader({
         >
           · {count}
         </Text>
-        {pending > 0 && <Text style={{ fontSize: 11, color: theme.colors.statusWarning }}>● {pending}</Text>}
-        {running > 0 && <Text style={{ fontSize: 11, color: theme.colors.statusSuccess }}>● {running}</Text>}
+        {pending > 0 && (
+          <View style={[S.rowCenterGap3, S.shrink0]}>
+            <View style={[S.statusDot, { backgroundColor: theme.colors.statusWarning }]} />
+            <Text style={{ fontSize: 11, fontVariant: ["tabular-nums"], color: theme.colors.statusWarning }}>
+              {pending}
+            </Text>
+          </View>
+        )}
+        {running > 0 && (
+          <View style={[S.rowCenterGap3, S.shrink0]}>
+            <View style={[S.statusDot, { backgroundColor: theme.colors.statusSuccess }]} />
+            <Text style={{ fontSize: 11, fontVariant: ["tabular-nums"], color: theme.colors.statusSuccess }}>
+              {running}
+            </Text>
+          </View>
+        )}
         {showHostChip ? (
-          <View
+          <Text
+            numberOfLines={1}
             style={{
-              paddingHorizontal: 4.5,
-              paddingVertical: 0.5,
-              borderRadius: 4,
-              backgroundColor: chipBg,
+              fontSize: appearance.sectionFontSize - 0.5,
+              fontFamily: appearance.fontFamily,
+              color: theme.colors.foreground,
+              opacity: appearance.detailOpacity,
               flexShrink: 0,
             }}
           >
-            <Text
-              numberOfLines={1}
-              style={{
-                fontSize: appearance.sectionFontSize - 1,
-                fontFamily: appearance.fontFamily,
-                color: theme.colors.foregroundMuted,
-                opacity: appearance.metaOpacity,
-              }}
-            >
-              {hostLabel}
-            </Text>
-          </View>
+            · {hostLabel}
+          </Text>
         ) : null}
       </View>
 
@@ -970,15 +1966,7 @@ const ProjectSectionHeader = memo(function ProjectSectionHeader({
           e.stopPropagation?.();
           onCreateWorkspace(projectRef);
         }}
-        style={{
-          width: 22,
-          height: 22,
-          borderRadius: 5,
-          alignItems: "center",
-          justifyContent: "center",
-          backgroundColor: plusHovered ? chipBg : "transparent",
-          flexShrink: 0,
-        }}
+        style={[S.projPlusBtn, { backgroundColor: plusHovered ? chipBg : "transparent" }]}
         {...plusHoverProps}
       >
         <Icon
@@ -1043,7 +2031,7 @@ const ProjectPickerRow = memo(function ProjectPickerRow({
     >
       <ProjectIcon project={projectRef} size={18} displayName={project.displayName} />
       <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
-        <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+        <View style={S.rowCenterGap6}>
           <Text
             numberOfLines={1}
             style={{
@@ -1095,36 +2083,556 @@ const ProjectPickerRow = memo(function ProjectPickerRow({
   );
 });
 
-interface FocusSidebarViewProps extends PluginSidebarViewProps {
-  workspaceLayout: (id: string) => PluginWorkspaceLayout;
-  onSelectDefault: () => void;
+// ---------------------------------------------------------------------------
+// Isolated subcomponents so focus/modal/search/project-status hooks only run when needed
+// ---------------------------------------------------------------------------
+const SidebarSearchBar = memo(function SidebarSearchBar({
+  query,
+  onChangeQuery,
+  compact,
+  hasFilterToggle,
+  filtersOpen,
+  filterActive,
+  onToggleFilters,
+  theme,
+  tokens,
+  searchPlaceholder,
+  clearLabel,
+  filtersLabel,
+}: {
+  query: string;
+  onChangeQuery: (next: string) => void;
+  compact: boolean;
+  hasFilterToggle: boolean;
+  filtersOpen: boolean;
+  filterActive: boolean;
+  onToggleFilters: () => void;
+  theme: PluginTheme;
+  tokens: SidebarThemeTokens;
+  searchPlaceholder: string;
+  clearLabel: string;
+  filtersLabel: string;
+}) {
+  const [focused, setFocused] = useState(false);
+
+  return (
+    <View
+      style={[
+        S.searchWrap,
+        {
+          backgroundColor: tokens.softSurface,
+          borderColor: focused ? tokens.searchBorderFocus : tokens.searchBorderIdle,
+          height: compact ? 36 : 30,
+        },
+      ]}
+    >
+      <Icon name="Search" size={13.5} color={theme.colors.foregroundMuted} />
+      <TextInput
+        accessibilityLabel={searchPlaceholder}
+        onFocus={() => setFocused(true)}
+        onBlur={() => setFocused(false)}
+        value={query}
+        onChangeText={onChangeQuery}
+        placeholder={searchPlaceholder}
+        placeholderTextColor={theme.colors.foregroundMuted}
+        style={{
+          flex: 1,
+          minWidth: 0,
+          fontSize: 12.5,
+          paddingVertical: 0,
+          color: theme.colors.foreground,
+          ...WEB_INPUT_RESET,
+        }}
+      />
+      {!!query && (
+        <Pressable
+          accessibilityLabel={clearLabel}
+          onPress={() => onChangeQuery("")}
+          hitSlop={4}
+          style={{ padding: 2 }}
+        >
+          <Icon name="X" size={12.5} color={theme.colors.foregroundMuted} />
+        </Pressable>
+      )}
+      {hasFilterToggle && (
+        <Pressable
+          accessibilityLabel={filtersLabel}
+          accessibilityState={{ expanded: filtersOpen }}
+          onPress={onToggleFilters}
+          hitSlop={5}
+          style={[
+            S.filterBtn,
+            { backgroundColor: filterActive ? tokens.filterActiveBg : "transparent" },
+          ]}
+        >
+          <Icon
+            name="ListFilter"
+            size={14}
+            color={filterActive ? theme.colors.foreground : theme.colors.foregroundMuted}
+          />
+        </Pressable>
+      )}
+    </View>
+  );
+});
+
+function sameMatchesMap(
+  left: ReadonlyMap<string, readonly AgentRef[]>,
+  right: ReadonlyMap<string, readonly AgentRef[]>,
+): boolean {
+  if (left === right) return true;
+  if (left.size !== right.size) return false;
+  for (const [k, v] of left) {
+    const other = right.get(k);
+    if (!other || other.length !== v.length) return false;
+    for (let i = 0; i < v.length; i += 1) {
+      if (v[i] !== other[i]) return false;
+    }
+  }
+  return true;
 }
 
-export function FocusSidebarView({
+const AgentSearchCollector = memo(function AgentSearchCollector({
+  normalizedQuery,
+  visibleByWorkspace,
+  onMatches,
+}: {
+  normalizedQuery: string;
+  visibleByWorkspace: ReadonlyMap<string, readonly AgentRef[]>;
+  onMatches: (next: ReadonlyMap<string, readonly AgentRef[]>) => void;
+}) {
+  const searchGroups = useAgents(
+    useMemo(
+      () => ({
+        where: (a: PluginAgentSnapshot) =>
+          !a.background && getAgentDisplayTitle(a).toLowerCase().includes(normalizedQuery),
+        groupBy: (a: PluginAgentSnapshot) => a.workspace.key,
+      }),
+      [normalizedQuery],
+    ),
+  );
+
+  const matches = useMemo(() => {
+    const result = new Map<string, readonly AgentRef[]>();
+    for (const group of searchGroups) {
+      const keys = new Set(group.items.map((ref) => ref.key));
+      const found = visibleByWorkspace.get(group.key)?.filter((ref) => keys.has(ref.key));
+      if (found?.length) result.set(group.key, found);
+    }
+    return result;
+  }, [searchGroups, visibleByWorkspace]);
+
+  useLayoutEffect(() => {
+    onMatches(matches);
+  }, [matches, onMatches]);
+
+  return null;
+});
+
+const NewWorkspaceModal = memo(function NewWorkspaceModal({
+  projectRefs,
+  hostLabelById,
+  showHostChip,
   theme,
-  layout,
-  active,
-  navigation,
-  workspaceLayout,
-  onSelectDefault,
-}: FocusSidebarViewProps) {
+  appearance,
+  onSelectProject,
+  onClose,
+}: {
+  projectRefs: readonly ProjectRef[];
+  hostLabelById: ReadonlyMap<string, string>;
+  showHostChip: boolean;
+  theme: PluginTheme;
+  appearance: ResolvedAppearance;
+  onSelectProject: (ref: ProjectRef) => void;
+  onClose: () => void;
+}) {
+  const { t } = useTranslation(messages);
+  const [projectSearchQuery, setProjectSearchQuery] = useState("");
+  const filterQuery = projectSearchQuery.trim().toLowerCase();
+
+  return (
+    <Modal
+      title={t("newWorkspaceModalTitle")}
+      open
+      onOpenChange={(open) => {
+        if (!open) onClose();
+      }}
+    >
+      <Modal.Content>
+        <View style={{ gap: 10 }}>
+          <View
+            style={{
+              flexDirection: "row",
+              alignItems: "center",
+              height: 34,
+              borderRadius: 8,
+              borderWidth: 1,
+              borderColor: theme.colors.border,
+              backgroundColor: theme.colors.surface1,
+              paddingHorizontal: 9,
+              gap: 6,
+            }}
+          >
+            <Icon name="Search" size={13} color={theme.colors.foregroundMuted} />
+            <TextInput
+              value={projectSearchQuery}
+              onChangeText={setProjectSearchQuery}
+              placeholder={t("searchProjectPlaceholder")}
+              placeholderTextColor={theme.colors.foregroundMuted}
+              style={{
+                flex: 1,
+                fontSize: 12.5,
+                fontFamily: appearance.fontFamily,
+                color: theme.colors.foreground,
+                paddingVertical: 0,
+              }}
+            />
+            {projectSearchQuery ? (
+              <Pressable onPress={() => setProjectSearchQuery("")} style={{ padding: 2 }}>
+                <Icon name="X" size={12} color={theme.colors.foregroundMuted} />
+              </Pressable>
+            ) : null}
+          </View>
+
+          {projectRefs.length === 0 ? (
+            <View style={{ paddingVertical: 18, alignItems: "center" }}>
+              <Text
+                style={{
+                  fontSize: 12.5,
+                  fontFamily: appearance.fontFamily,
+                  color: theme.colors.foregroundMuted,
+                }}
+              >
+                {t("noProjects")}
+              </Text>
+            </View>
+          ) : (
+            <View style={{ gap: 2 }}>
+              {projectRefs.map((pRef) => (
+                <ProjectPickerRow
+                  key={pRef.key}
+                  projectRef={pRef}
+                  hostLabel={hostLabelById.get(pRef.hostId) ?? pRef.hostId}
+                  showHostChip={showHostChip}
+                  filterQuery={filterQuery}
+                  theme={theme}
+                  appearance={appearance}
+                  onSelect={onSelectProject}
+                />
+              ))}
+            </View>
+          )}
+        </View>
+      </Modal.Content>
+    </Modal>
+  );
+});
+
+const BulkArchiveModal = memo(function BulkArchiveModal({
+  selectedHostId,
+  nowMs,
+  timeBasis,
+  olderAllRefs,
+  theme,
+  appearance,
+  onClose,
+}: {
+  selectedHostId: string | null;
+  nowMs: number;
+  timeBasis: SidebarTimeBasis;
+  olderAllRefs: readonly WorkspaceRef[];
+  theme: PluginTheme;
+  appearance: ResolvedAppearance;
+  onClose: () => void;
+}) {
   const { t } = useTranslation(messages);
   const paseo = usePaseo();
   const toast = useToast();
-  const hosts = useHosts();
-  const {
-    values: appearanceSettingsValues,
-    updateField: updateAppearanceField,
-  } = useAppearanceSettingsState();
-  const timeBasis = appearanceSettingsValues.timeBasis;
-  const appearance = useMemo(
-    () => resolveAppearance(appearanceSettingsValues, theme),
-    [appearanceSettingsValues, theme],
+  const [bulkBusy, setBulkBusy] = useState(false);
+
+  const older30dRefs = useWorkspaces(
+    useMemo(
+      () => ({
+        ...(selectedHostId ? { hosts: [selectedHostId] } : {}),
+        where: (ws: PluginWorkspaceSnapshot) =>
+          !ws.background &&
+          !ws.archivingAt &&
+          !ws.pinnedAt &&
+          !isLiveIndicator(ws.indicator) &&
+          classifyWorkspaceBucket(ws, nowMs, timeBasis) === "older" &&
+          isOlderThanDays(ws, nowMs, 30, timeBasis),
+      }),
+      [selectedHostId, nowMs, timeBasis],
+    ),
   );
 
-  const [groupMode, setGroupMode] = useState<SidebarGroupMode>(
-    appearanceSettingsValues.groupMode,
+  const handleBulkArchive = useCallback(
+    async (refs: readonly WorkspaceRef[]) => {
+      if (bulkBusy || refs.length === 0) return;
+      setBulkBusy(true);
+      let archivedCount = 0;
+      try {
+        for (const ref of refs) {
+          try {
+            await paseo.workspaces.ref(ref).archive();
+            archivedCount += 1;
+          } catch {
+            // Continue archiving remaining items
+          }
+        }
+        toast.show(t("toastBulkArchived", { count: archivedCount }), { variant: "success" });
+        onClose();
+      } finally {
+        setBulkBusy(false);
+      }
+    },
+    [bulkBusy, paseo, toast, t, onClose],
   );
+
+  return (
+    <Modal
+      title={t("bulkModalTitle")}
+      open
+      onOpenChange={(open) => {
+        if (!open && !bulkBusy) onClose();
+      }}
+    >
+      <Modal.Content>
+        <View style={{ gap: 12 }}>
+          <Text
+            style={{
+              fontSize: 12.5,
+              lineHeight: 18,
+              fontFamily: appearance.fontFamily,
+              color: theme.colors.foregroundMuted,
+            }}
+          >
+            {t("bulkModalDesc")}
+          </Text>
+
+          {older30dRefs.length > 0 ? (
+            <Pressable
+              disabled={bulkBusy}
+              onPress={() => {
+                void handleBulkArchive(older30dRefs);
+              }}
+              style={{
+                paddingVertical: 10,
+                paddingHorizontal: 14,
+                borderRadius: 8,
+                backgroundColor: theme.colors.accent,
+                alignItems: "center",
+                opacity: bulkBusy ? 0.6 : 1,
+              }}
+            >
+              <Text
+                style={{
+                  fontSize: 13,
+                  fontWeight: "600",
+                  fontFamily: appearance.fontFamily,
+                  color: theme.colors.accentForeground,
+                }}
+              >
+                {bulkBusy
+                  ? t("archiving")
+                  : t("bulkArchive30d", { count: older30dRefs.length })}
+              </Text>
+            </Pressable>
+          ) : null}
+
+          <Pressable
+            disabled={bulkBusy || olderAllRefs.length === 0}
+            onPress={() => {
+              void handleBulkArchive(olderAllRefs);
+            }}
+            style={{
+              paddingVertical: 10,
+              paddingHorizontal: 14,
+              borderRadius: 8,
+              borderWidth: 1,
+              borderColor: withAlpha(theme.colors.statusDanger, 0.5, theme.colors.border),
+              backgroundColor: withAlpha(theme.colors.statusDanger, 0.1, "transparent"),
+              alignItems: "center",
+              opacity: bulkBusy || olderAllRefs.length === 0 ? 0.5 : 1,
+            }}
+          >
+            <Text
+              style={{
+                fontSize: 13,
+                fontWeight: "600",
+                fontFamily: appearance.fontFamily,
+                color: theme.colors.statusDanger,
+              }}
+            >
+              {bulkBusy
+                ? t("archiving")
+                : t("bulkArchiveAllOlder", { count: olderAllRefs.length })}
+            </Text>
+          </Pressable>
+
+          <Pressable
+            disabled={bulkBusy}
+            onPress={onClose}
+            style={{
+              paddingVertical: 8,
+              alignItems: "center",
+            }}
+          >
+            <Text
+              style={{
+                fontSize: 12.5,
+                fontFamily: appearance.fontFamily,
+                color: theme.colors.foregroundMuted,
+              }}
+            >
+              {t("cancel")}
+            </Text>
+          </Pressable>
+        </View>
+      </Modal.Content>
+    </Modal>
+  );
+});
+
+// ---------------------------------------------------------------------------
+// Main list row union + MemoizedMainList
+// ---------------------------------------------------------------------------
+type MainListRow =
+  | { kind: "bucket"; key: string; bucketKey: WorkspaceBucketKey; count: number; isCollapsed: boolean }
+  | {
+      kind: "project";
+      key: string;
+      groupKey: string;
+      rawProjKey: string;
+      projRef: ProjectRef | undefined;
+      fallbackTitle: string;
+      count: number;
+      running: number;
+      pending: number;
+      projHostLabel: string;
+      isCollapsed: boolean;
+    }
+  | { kind: "workspace"; key: string; ref: WorkspaceRef; spacerAfter: boolean }
+  | { kind: "more"; key: string; groupKey: string; full: boolean; remaining: number };
+
+const keyExtractorMain = (item: MainListRow) => item.key;
+
+const MemoizedMainList = memo(function MemoizedMainList({
+  data,
+  renderItem,
+  compact,
+  emptyText,
+  metaFontSize,
+  fontFamily,
+  mutedColor,
+  metaOpacity,
+}: {
+  data: readonly MainListRow[];
+  renderItem: (info: { item: MainListRow }) => React.ReactElement | null;
+  compact: boolean;
+  emptyText: string;
+  metaFontSize: number;
+  fontFamily: string | undefined;
+  mutedColor: string;
+  metaOpacity: number;
+}) {
+  const emptyEl = useMemo(
+    () => (
+      <View style={S.emptyBox}>
+        <Text
+          style={{
+            fontSize: metaFontSize + 0.5,
+            fontFamily,
+            color: mutedColor,
+            opacity: metaOpacity,
+          }}
+        >
+          {emptyText}
+        </Text>
+      </View>
+    ),
+    [emptyText, metaFontSize, fontFamily, mutedColor, metaOpacity],
+  );
+
+  return (
+    <FlatList
+      data={data as MainListRow[]}
+      keyExtractor={keyExtractorMain}
+      renderItem={renderItem}
+      style={S.flex1}
+      contentContainerStyle={S.listContent}
+      keyboardShouldPersistTaps="handled"
+      initialNumToRender={compact ? 11 : 14}
+      maxToRenderPerBatch={8}
+      windowSize={3}
+      ListEmptyComponent={emptyEl}
+    />
+  );
+});
+
+// ---------------------------------------------------------------------------
+// SidebarListShell: owns groupMode, query, label filter, tree state, workspace buckets, modals.
+// Does NOT run the 300+ agent collection queries!
+// ---------------------------------------------------------------------------
+interface SidebarListShellProps {
+  theme: PluginTheme;
+  compact: boolean;
+  appearance: ResolvedAppearance;
+  tokens: SidebarThemeTokens;
+  appearanceSettingsValues: AppearanceSettings;
+  updateAppearanceField: <K extends keyof AppearanceSettings>(
+    key: K,
+    value: AppearanceSettings[K],
+  ) => Promise<void>;
+  nowMs: number;
+  hosts: ReturnType<typeof useHosts>;
+  hostLabelById: ReadonlyMap<string, string>;
+  selectedHostId: string | null;
+  onSelectHostId: (next: string | null) => void;
+  availableLabels: readonly string[];
+  projectRefs: readonly ProjectRef[];
+  projectRefByKey: ReadonlyMap<string, ProjectRef>;
+  visibleByWorkspace: ReadonlyMap<string, readonly AgentRef[]>;
+  permissionWorkspaceKeys: ReadonlySet<string>;
+  selectionStore: SelectionStore;
+  treeBridgeRef: MutableRefObject<SidebarTreeBridge | null>;
+  onOpenWorkspace: (ref: WorkspaceRef) => void;
+  onOpenProject: (ref: ProjectRef) => void;
+  onOpenPicker: (target: ChatTarget) => void;
+  onSelectDefault: () => void;
+}
+
+const SidebarListShell = memo(function SidebarListShell({
+  theme,
+  compact,
+  appearance,
+  tokens,
+  appearanceSettingsValues,
+  updateAppearanceField,
+  nowMs,
+  hosts,
+  hostLabelById,
+  selectedHostId,
+  onSelectHostId,
+  availableLabels,
+  projectRefs,
+  projectRefByKey,
+  visibleByWorkspace,
+  permissionWorkspaceKeys,
+  selectionStore,
+  treeBridgeRef,
+  onOpenWorkspace,
+  onOpenProject,
+  onOpenPicker,
+  onSelectDefault,
+}: SidebarListShellProps) {
+  const { t } = useTranslation(messages);
+  const paseo = usePaseo();
+  const toast = useToast();
+  const timeBasis = appearanceSettingsValues.timeBasis;
+  const projectLimit = Number(appearanceSettingsValues.projectLimit);
+
+  const [groupMode, setGroupMode] = useState<SidebarGroupMode>(appearanceSettingsValues.groupMode);
   useEffect(() => {
     setGroupMode(appearanceSettingsValues.groupMode);
   }, [appearanceSettingsValues.groupMode]);
@@ -1138,55 +2646,22 @@ export function FocusSidebarView({
   );
 
   const [query, setQuery] = useState("");
-  const [selectedHostId, setSelectedHostId] = useState<string | null>(null);
   const [selectedLabel, setSelectedLabel] = useState<string | null>(null);
-  const tree = useSidebarTree(active, appearanceSettingsValues);
-  const projectLimit = Number(appearanceSettingsValues.projectLimit);
+  const [filtersOpen, setFiltersOpen] = useState(false);
   const [editingWs, setEditingWs] = useState<PluginWorkspaceSnapshot | null>(null);
   const [touchMenuWs, setTouchMenuWs] = useState<PluginWorkspaceSnapshot | null>(null);
+  const [archiveTarget, setArchiveTarget] = useState<PluginWorkspaceSnapshot | null>(null);
   const [bulkModalOpen, setBulkModalOpen] = useState(false);
   const [appearanceModalOpen, setAppearanceModalOpen] = useState(false);
   const [newWsModalOpen, setNewWsModalOpen] = useState(false);
-  const [projectSearchQuery, setProjectSearchQuery] = useState("");
-  const [bulkBusy, setBulkBusy] = useState(false);
-  const [nowMs, setNowMs] = useState(() => Date.now());
+  const [searchMatches, setSearchMatches] = useState<ReadonlyMap<string, readonly AgentRef[]>>(EMPTY_MATCHES);
 
-  useEffect(() => {
-    const timer = setInterval(() => setNowMs(Date.now()), 60_000);
-    return () => clearInterval(timer);
-  }, []);
+  const tree = useSidebarTree(appearanceSettingsValues, groupMode);
+  const treeRef = useRef(tree);
+  treeRef.current = tree;
 
-  const hostLabelById = useMemo(() => {
-    const map = new Map<string, string>();
-    for (const h of hosts) {
-      map.set(h.serverId, h.label || h.serverId);
-    }
-    return map;
-  }, [hosts]);
-
-  useEffect(() => {
-    if (selectedHostId && !hostLabelById.has(selectedHostId)) {
-      setSelectedHostId(null);
-    }
-  }, [selectedHostId, hostLabelById]);
-
-  const normalizedQuery = query.trim().toLowerCase();
-
-  const labelGroupsQuery = useMemo(
-    () => ({
-      ...(selectedHostId ? { hosts: [selectedHostId] } : {}),
-      where: (ws: PluginWorkspaceSnapshot) =>
-        !ws.background && !ws.archivingAt && ws.labels.length > 0,
-      groupBy: (ws: PluginWorkspaceSnapshot) => ws.labels,
-    }),
-    [selectedHostId],
-  );
-  const labelGroups = useWorkspaces(labelGroupsQuery);
-
-  const availableLabels = useMemo(
-    () => labelGroups.map((g) => g.key).sort((a, b) => a.localeCompare(b)),
-    [labelGroups],
-  );
+  // Expose tree.follow to ActiveTreeFollower synchronously.
+  treeBridgeRef.current = useMemo(() => ({ follow: tree.follow }), [tree.follow]);
 
   useEffect(() => {
     if (selectedLabel && !availableLabels.includes(selectedLabel)) {
@@ -1194,100 +2669,36 @@ export function FocusSidebarView({
     }
   }, [selectedLabel, availableLabels]);
 
-  const projectListQuery = useMemo(
-    () => (selectedHostId ? { hosts: [selectedHostId] } : undefined),
-    [selectedHostId],
-  );
-  const projectRefs = useProjects(projectListQuery);
-  const projectRefByKey = useMemo(() => {
-    const map = new Map<string, ProjectRef>();
-    for (const ref of projectRefs) {
-      map.set(ref.key, ref);
-    }
-    return map;
-  }, [projectRefs]);
+  const normalizedQuery = query.trim().toLowerCase();
+  const matches = normalizedQuery ? searchMatches : EMPTY_MATCHES;
 
-  const groups = useAgents(useMemo(() => ({
-    where: (a: PluginAgentSnapshot) => !a.background,
-    groupBy: (a: PluginAgentSnapshot) => ({ key: a.workspace.key, title: a.workspaceId }),
-    orderBy: (a: PluginAgentSnapshot, b: PluginAgentSnapshot) =>
-      b.lastActivityAt.localeCompare(a.lastActivityAt) || a.ref.key.localeCompare(b.ref.key),
-  }), []));
-  // Layouts are scoped to this plugin installation. Never guess another host's tabs.
-  const layouts = useMemo(() => {
-    const result = new Map<string, PluginWorkspaceLayout>();
-    for (const group of groups) {
-      const first = group.items[0];
-      if (!first || !group.title) continue;
-      try {
-        if (paseo.agents.ref(first.id).address.serverId === first.hostId) {
-          result.set(group.key, workspaceLayout(group.title));
+  const handleSearchMatches = useCallback((next: ReadonlyMap<string, readonly AgentRef[]>) => {
+    setSearchMatches((prev) => (sameMatchesMap(prev, next) ? prev : next));
+  }, []);
+
+  const bucketWhere = useCallback(
+    (ws: PluginWorkspaceSnapshot) => {
+      if (ws.background || ws.archivingAt) return false;
+      if (selectedLabel && !ws.labels.includes(selectedLabel)) return false;
+      if (normalizedQuery) {
+        const hostLabel = hostLabelById.get(ws.hostId) ?? ws.hostId;
+        if (!matches.has(ws.ref.key) && !matchesWorkspaceQuery(ws, hostLabel, normalizedQuery)) {
+          return false;
         }
-      } catch { /* disconnected host */ }
-    }
-    return result;
-  }, [groups, paseo, workspaceLayout, hosts]);
-  const [revision, setRevision] = useState(0);
-  useEffect(() => {
-    const refresh = () => setRevision((n) => n + 1);
-    const cleanups = Array.from(layouts.values(), (layout) => layout.subscribe(refresh));
-    return () => cleanups.forEach((unsubscribe) => unsubscribe());
-  }, [layouts]);
-  const running = useAgents(useMemo(() => ({
-    where: (a: PluginAgentSnapshot) => !a.background && a.status === "running",
-  }), []));
-  const previous = useRef<{ running: Set<string>; chats: Map<string, readonly AgentRef[]> } | null>(null);
-  const ordered = useMemo(() => {
-    const prior = previous.current;
-    const started = new Set(running.filter((ref) => !prior?.running.has(ref.key)).map((ref) => ref.key));
-    const chats = new Map<string, readonly AgentRef[]>();
-    for (const group of groups) {
-      chats.set(group.key, keepChatOrder(group.items, prior?.chats.get(group.key), started));
-    }
-    return { running: new Set(running.map((ref) => ref.key)), chats };
-  }, [groups, running]);
-  useEffect(() => { previous.current = ordered; }, [ordered]);
-  const visibleByWorkspace = useMemo(() => {
-    const result = new Map(ordered.chats);
-    for (const [key, layout] of layouts) {
-      const tabs = agentTabs(layout);
-      // Only a missing layout falls back to recent chats. A known empty layout stays empty.
-      if (tabs) result.set(key, result.get(key)!.filter((ref) => tabs.has(ref.id)));
-    }
-    return result;
-  }, [ordered, layouts, revision]);
-  const permissions = useAgents(useMemo(() => ({
-    where: (a: PluginAgentSnapshot) => !a.background && a.attentionReason === "permission",
-  }), []));
-  const permissionKeys = useMemo(() => new Set(permissions.map((ref) => ref.key)), [permissions]);
-  const searchGroups = useAgents(useMemo(() => ({
-    where: (a: PluginAgentSnapshot) => Boolean(normalizedQuery) && !a.background &&
-      getAgentDisplayTitle(a).toLowerCase().includes(normalizedQuery),
-    groupBy: (a: PluginAgentSnapshot) => a.workspace.key,
-  }), [normalizedQuery]));
-  const matches = useMemo(() => {
-    const result = new Map<string, readonly AgentRef[]>();
-    for (const group of searchGroups) {
-      const keys = new Set(group.items.map((ref) => ref.key));
-      const found = visibleByWorkspace.get(group.key)?.filter((ref) => keys.has(ref.key));
-      if (found?.length) result.set(group.key, found);
-    }
-    return result;
-  }, [searchGroups, visibleByWorkspace]);
+      }
+      return true;
+    },
+    [selectedLabel, normalizedQuery, hostLabelById, matches],
+  );
+
   const bucketQuery = useMemo(
     () => ({
       ...(selectedHostId ? { hosts: [selectedHostId] } : {}),
-      where: (ws: PluginWorkspaceSnapshot) => {
-        if (ws.background || ws.archivingAt) return false;
-        if (selectedLabel && !ws.labels.includes(selectedLabel)) return false;
-        if (normalizedQuery) {
-          const hostLabel = hostLabelById.get(ws.hostId) ?? ws.hostId;
-          if (!matches.has(ws.ref.key) && !matchesWorkspaceQuery(ws, hostLabel, normalizedQuery)) return false;
-        }
-        return true;
-      },
+      where: bucketWhere,
       orderBy: (a: PluginWorkspaceSnapshot, b: PluginWorkspaceSnapshot) => {
-        if (groupMode === "project" && Boolean(a.pinnedAt) !== Boolean(b.pinnedAt)) return a.pinnedAt ? -1 : 1;
+        if (groupMode === "project" && Boolean(a.pinnedAt) !== Boolean(b.pinnedAt)) {
+          return a.pinnedAt ? -1 : 1;
+        }
         return compareWorkspaces(a, b, timeBasis);
       },
       groupBy: (ws: PluginWorkspaceSnapshot) => {
@@ -1297,14 +2708,27 @@ export function FocusSidebarView({
         return classifyWorkspaceBucket(ws, nowMs, timeBasis);
       },
     }),
-    [selectedHostId, selectedLabel, normalizedQuery, matches, hostLabelById, nowMs, timeBasis, groupMode],
+    [selectedHostId, bucketWhere, groupMode, nowMs, timeBasis],
   );
-  const statuses = useWorkspaces(useMemo(() => ({
-    ...bucketQuery,
-    where: (ws: PluginWorkspaceSnapshot) => groupMode === "project" && bucketQuery.where(ws) && isLiveIndicator(ws.indicator),
-    groupBy: (ws: PluginWorkspaceSnapshot) => `${ws.indicator === "running" ? "running" : "pending"}:${ws.project.key}`,
-  }), [bucketQuery, groupMode]));
-  const counts = new Map(statuses.map((g) => [g.key, g.items.length]));
+
+  const statuses = useWorkspaces(
+    useMemo(() => {
+      if (groupMode !== "project") {
+        return { hosts: [] as string[], groupBy: (ws: PluginWorkspaceSnapshot) => ws.project.key };
+      }
+      return {
+        ...(selectedHostId ? { hosts: [selectedHostId] } : {}),
+        where: (ws: PluginWorkspaceSnapshot) => bucketWhere(ws) && isLiveIndicator(ws.indicator),
+        groupBy: (ws: PluginWorkspaceSnapshot) =>
+          `${ws.indicator === "running" ? "running" : "pending"}:${ws.project.key}`,
+      };
+    }, [groupMode, selectedHostId, bucketWhere]),
+  );
+  const counts = useMemo<ReadonlyMap<string, number>>(
+    () => (statuses.length ? new Map(statuses.map((g) => [g.key, g.items.length])) : EMPTY_COUNTS),
+    [statuses],
+  );
+
   const bucketGroups = useWorkspaces(bucketQuery);
 
   const bucketsByKey = useMemo(() => {
@@ -1320,71 +2744,47 @@ export function FocusSidebarView({
     [bucketGroups],
   );
 
-  const older30dQuery = useMemo(
-    () => ({
-      ...(selectedHostId ? { hosts: [selectedHostId] } : {}),
-      where: (ws: PluginWorkspaceSnapshot) =>
-        !ws.background &&
-        !ws.archivingAt &&
-        !ws.pinnedAt &&
-        !isLiveIndicator(ws.indicator) &&
-        classifyWorkspaceBucket(ws, nowMs, timeBasis) === "older" &&
-        isOlderThanDays(ws, nowMs, 30, timeBasis),
-    }),
-    [selectedHostId, nowMs, timeBasis],
-  );
-  const older30dRefs = useWorkspaces(older30dQuery);
   const olderAllRefs = bucketsByKey.get("older") ?? [];
 
-  const [target, setTarget] = useState<ChatTarget | null>(null);
-  const [filtersOpen, setFiltersOpen] = useState(false);
-  const [archiveTarget, setArchiveTarget] = useState<PluginWorkspaceSnapshot | null>(null);
-  const key = target?.ref.key;
-  const chatLayout = key ? layouts.get(key) : undefined;
-  const picker = target && (
-    <ChatPicker key={target.ref.key} target={target} compact={layout.compact}
-      agents={visibleByWorkspace.get(target.ref.key) ?? []} activeKey={active.agent?.key ?? null}
-      host={hostLabelById.get(target.ref.hostId) ?? target.ref.hostId}
-      onDismiss={() => setTarget(null)} onSelect={(ref) => { setTarget(null); navigation.openAgent(ref); }}
-      onCloseTab={chatLayout ? (ref) => {
-        try {
-          const tabId = agentTabs(chatLayout)?.get(ref.id);
-          if (tabId) chatLayout.close(tabId);
-          else toast.error(t("noChatLayout"));
-        } catch (err) { toast.error(getErrorMessage(err)); }
-      } : undefined}
-      theme={theme} appearance={appearance} nowMs={nowMs} />
-  );
-  const renderWorkspace = (ref: WorkspaceRef) => {
-    const found = matches.get(ref.key);
-    const visible = visibleByWorkspace.get(ref.key);
-    return (
-      <WorkspaceRow key={ref.key} workspaceRef={ref} selected={key === ref.key}
-        count={found?.length ?? visible?.length ?? 0} needsPermission={visible?.some((agent) => permissionKeys.has(agent.key)) ?? false}
-        host={hostLabelById.get(ref.hostId) ?? ref.hostId} showProject={groupMode === "time"} nowMs={nowMs} timeBasis={timeBasis}
-        isActive={active.workspace?.key === ref.key} theme={theme} appearance={appearance} compact={layout.compact}
-        onOpenWorkspace={navigation.openWorkspace} onActions={setTouchMenuWs}
-        onChats={(x, y) => setTarget({ ref, x, y, search: found ? query.trim() : "" })} />
-    );
-  };
+  const workspaceStrings = useStableWorkspaceStrings(t);
+  const searchContextRef = useRef({ query, matches });
+  searchContextRef.current = { query, matches };
 
-  const handleOpenProject = useCallback(
+  const handleOpenChats = useCallback(
+    (ref: WorkspaceRef, x: number, y: number) => {
+      const currentSearch = searchContextRef.current;
+      onOpenPicker({
+        ref,
+        x,
+        y,
+        search: currentSearch.matches.has(ref.key) ? currentSearch.query.trim() : "",
+      });
+    },
+    [onOpenPicker],
+  );
+
+  const handleToggleProject = useCallback((groupKey: string) => {
+    treeRef.current.toggleProject(groupKey);
+  }, []);
+
+  const handleOpenProjectFromModal = useCallback(
     (ref: ProjectRef) => {
       setNewWsModalOpen(false);
-      setProjectSearchQuery("");
-      navigation.openProject(ref);
+      onOpenProject(ref);
     },
-    [navigation],
+    [onOpenProject],
   );
+
+  const handleToggleFilters = useCallback(() => {
+    setFiltersOpen((prev) => !prev);
+  }, []);
 
   const handleTogglePin = useCallback(
     async (ws: PluginWorkspaceSnapshot) => {
       try {
         const nextPinned = !ws.pinnedAt;
         await paseo.workspaces.ref(ws.ref).setPinned(nextPinned);
-        toast.show(nextPinned ? t("toastPinned") : t("toastUnpinned"), {
-          variant: "success",
-        });
+        toast.show(nextPinned ? t("toastPinned") : t("toastUnpinned"), { variant: "success" });
       } catch (err) {
         toast.error(t("toastError", { error: getErrorMessage(err) }));
       }
@@ -1438,52 +2838,10 @@ export function FocusSidebarView({
     [paseo, toast, t],
   );
 
-  const handleBulkArchive = useCallback(
-    async (refs: readonly WorkspaceRef[]) => {
-      if (bulkBusy || refs.length === 0) return;
-      setBulkBusy(true);
-      let archivedCount = 0;
-      try {
-        for (const ref of refs) {
-          try {
-            await paseo.workspaces.ref(ref).archive();
-            archivedCount += 1;
-          } catch {
-            // Continue archiving remaining items
-          }
-        }
-        toast.show(t("toastBulkArchived", { count: archivedCount }), {
-          variant: "success",
-        });
-        setBulkModalOpen(false);
-      } finally {
-        setBulkBusy(false);
-      }
-    },
-    [bulkBusy, paseo, toast, t],
-  );
-
-  const sectionTitle = (key: WorkspaceBucketKey): string => {
-    switch (key) {
-      case "live":
-        return t("secLive");
-      case "pinned":
-        return t("secPinned");
-      case "today":
-        return t("secToday");
-      case "week":
-        return t("secWeek");
-      case "older":
-        return t("secOlder");
-    }
-  };
-
   const showHostChip = hosts.length > 1 || selectedHostId !== null;
   const hasFilters = Boolean(normalizedQuery || selectedHostId || selectedLabel);
   const totalVisible = bucketGroups.reduce((sum, g) => sum + g.items.length, 0);
-
-  const softSurface = withAlpha(theme.colors.foreground, 0.04, theme.colors.surface1);
-  const softBorder = withAlpha(theme.colors.foreground, 0.09, theme.colors.border);
+  const filterActive = Boolean(filtersOpen || selectedHostId || selectedLabel);
 
   const pillStyle = (selected: boolean): ViewStyle => ({
     flexDirection: "row",
@@ -1493,496 +2851,577 @@ export function FocusSidebarView({
     paddingVertical: 3,
     borderRadius: 99,
     borderWidth: 1,
-    borderColor: selected ? withAlpha(theme.colors.foreground, 0.22, theme.colors.border) : softBorder,
-    backgroundColor: selected
-      ? withAlpha(theme.colors.foreground, 0.1, theme.colors.surface2)
-      : "transparent",
+    borderColor: selected ? tokens.pillSelectedBorder : tokens.softBorder,
+    backgroundColor: selected ? tokens.pillSelectedBg : "transparent",
     flexShrink: 0,
   });
 
-  return (
-    <View style={{ flex: 1, minHeight: 0, backgroundColor: theme.colors.surface0 === "#000000" ? theme.colors.surface2 : "transparent" }}>
-      {picker}
-      <View style={{ flex: 1, minHeight: 0, display: layout.compact && target ? "none" : "flex" }}>
-      <View style={{ paddingHorizontal: 11, paddingVertical: 9, gap: 9, borderBottomWidth: 1, borderBottomColor: softBorder }}>
-        <View style={{ flexDirection: "row", alignItems: "center", gap: 3 }}>
-          <Text numberOfLines={1} style={{ flex: 1, marginLeft: 3, fontSize: 14, fontWeight: "600", color: theme.colors.foreground }}>{t("workspaceList")}</Text>
-          {!normalizedQuery && <Pressable accessibilityRole="button" accessibilityLabel={t("collapseAll")} style={{ padding: 7 }} onPress={() => tree.collapse(groupMode === "time")}>
-            <Icon name="ChevronsDownUp" size={15} color={theme.colors.foregroundMuted} />
-          </Pressable>}
-          <Pressable accessibilityRole="button" accessibilityLabel={t("appearanceButton")} onPress={() => setAppearanceModalOpen(true)} style={{ padding: 7 }}>
-            <Icon name="SlidersHorizontal" size={15} color={theme.colors.foregroundMuted} />
-          </Pressable>
-          <Pressable accessibilityRole="button" accessibilityLabel={t("sidebarSwitchToDefault")} onPress={onSelectDefault} style={{ padding: 7 }}>
-            <Icon name="PanelLeft" size={15} color={theme.colors.foregroundMuted} />
-          </Pressable>
-          <Pressable accessibilityRole="button" accessibilityLabel={t("newWorkspace")} onPress={() => { setProjectSearchQuery(""); setNewWsModalOpen(true); }} style={{ padding: 6, borderRadius: 7, backgroundColor: softSurface }}>
-            <Icon name="Plus" size={17} color={theme.colors.foreground} />
-          </Pressable>
-        </View>
-        <View style={{ flexDirection: "row", alignItems: "center", gap: 7, paddingHorizontal: 10, backgroundColor: softSurface, borderRadius: 8, height: layout.compact ? 40 : 33 }}>
-          <Icon name="Search" size={14} color={theme.colors.foregroundMuted} />
-          <TextInput accessibilityLabel={t("searchPlaceholder")} value={query} onChangeText={setQuery} placeholder={t("searchPlaceholder")} placeholderTextColor={theme.colors.foregroundMuted}
-            style={{ flex: 1, minWidth: 0, fontSize: 12.5, paddingVertical: 0, color: theme.colors.foreground }} />
-          {!!query && <Pressable accessibilityLabel={t("clearChatSearch")} onPress={() => setQuery("")} hitSlop={4}><Icon name="X" size={13} color={theme.colors.foregroundMuted} /></Pressable>}
-          {(hosts.length > 1 || availableLabels.length > 0 || selectedHostId || selectedLabel) && <Pressable accessibilityLabel={t("filters")} accessibilityState={{ expanded: filtersOpen }} onPress={() => setFiltersOpen(!filtersOpen)} hitSlop={5}>
-            <Icon name="ListFilter" size={16} color={filtersOpen || selectedHostId || selectedLabel ? theme.colors.accent : theme.colors.foregroundMuted} />
-          </Pressable>}
-        </View>
-        {filtersOpen && <>
-        {/* Host filter pills: wrap cleanly and scroll vertically when overflowing */}
-        {hosts.length > 1 ? (
-          <ScrollView
-            nestedScrollEnabled
-            style={{ maxHeight: 62 }}
-            showsVerticalScrollIndicator={false}
-          >
-            <View
-              style={{
-                flexDirection: "row",
-                flexWrap: "wrap",
-                alignItems: "center",
-                gap: 5,
-              }}
-            >
-              <Pressable
-                onPress={() => setSelectedHostId(null)}
-                style={pillStyle(selectedHostId === null)}
-              >
-                <Text
-                  style={{
-                    fontSize: appearance.metaFontSize,
-                    fontFamily: appearance.fontFamily,
-                    fontWeight: selectedHostId === null ? "500" : "400",
-                    color:
-                      selectedHostId === null
-                        ? theme.colors.foreground
-                        : theme.colors.foregroundMuted,
-                    opacity:
-                      selectedHostId === null
-                        ? appearance.titleActiveOpacity
-                        : appearance.metaOpacity,
-                  }}
-                >
-                  {t("allHosts")}
-                </Text>
-              </Pressable>
-              {hosts.map((host) => {
-                const selected = selectedHostId === host.serverId;
-                const onlineColor =
-                  host.status === "online"
-                    ? theme.colors.statusSuccess
-                    : host.status === "error"
-                      ? theme.colors.statusDanger
-                      : theme.colors.foregroundMuted;
-                return (
-                  <Pressable
-                    key={host.serverId}
-                    onPress={() => setSelectedHostId(selected ? null : host.serverId)}
-                    style={pillStyle(selected)}
-                  >
-                    <View
-                      style={{
-                        width: 5,
-                        height: 5,
-                        borderRadius: 99,
-                        backgroundColor: onlineColor,
-                        opacity: 0.85,
-                      }}
-                    />
-                    <Text
-                      numberOfLines={1}
-                      style={{
-                        fontSize: appearance.metaFontSize,
-                        fontFamily: appearance.fontFamily,
-                        fontWeight: selected ? "500" : "400",
-                        color: selected
-                          ? theme.colors.foreground
-                          : theme.colors.foregroundMuted,
-                        opacity: selected
-                          ? appearance.titleActiveOpacity
-                          : appearance.metaOpacity,
-                      }}
-                    >
-                      {host.label || host.serverId}
-                    </Text>
-                  </Pressable>
-                );
-              })}
-            </View>
-          </ScrollView>
-        ) : null}
+  const activeCollapsedBuckets = groupMode === "time" ? tree.collapsedBuckets : null;
+  const activeExpandedProjects = groupMode === "project" ? tree.projects : null;
+  const activeFullProjects = groupMode === "project" ? tree.full : null;
 
-        {/* Label filter pills: wrap cleanly and scroll vertically when overflowing */}
-        {availableLabels.length > 0 ? (
-          <ScrollView
-            nestedScrollEnabled
-            style={{ maxHeight: 58 }}
-            showsVerticalScrollIndicator={false}
-          >
-            <View
-              style={{
-                flexDirection: "row",
-                flexWrap: "wrap",
-                alignItems: "center",
-                gap: 5,
-              }}
+  const mainRows = useMemo<MainListRow[]>(() => {
+    const out: MainListRow[] = [];
+    if (totalVisible === 0) return out;
+    if (groupMode === "time") {
+      for (const bucketKey of BUCKET_ORDER) {
+        const refs = bucketsByKey.get(bucketKey);
+        if (!refs || refs.length === 0) continue;
+        const isCollapsed = !normalizedQuery && Boolean(activeCollapsedBuckets?.includes(bucketKey));
+        out.push({
+          kind: "bucket",
+          key: `bucket:${bucketKey}`,
+          bucketKey,
+          count: refs.length,
+          isCollapsed,
+        });
+        if (!isCollapsed) {
+          for (let i = 0; i < refs.length; i += 1) {
+            out.push({
+              kind: "workspace",
+              key: refs[i].key,
+              ref: refs[i],
+              spacerAfter: i === refs.length - 1,
+            });
+          }
+        }
+      }
+      return out;
+    }
+    for (const group of projectGroups) {
+      const rawProjKey = group.key.slice("proj:".length);
+      const projRef = projectRefByKey.get(rawProjKey);
+      const isCollapsed = !normalizedQuery && !activeExpandedProjects?.includes(group.key);
+      const full = Boolean(activeFullProjects?.includes(group.key));
+      const rows = full || normalizedQuery ? group.items : group.items.slice(0, projectLimit);
+      const hasMore = !isCollapsed && !normalizedQuery && group.items.length > projectLimit;
+      const firstWsHostId = group.items[0]?.hostId ?? projRef?.hostId ?? "";
+      const projHostLabel = hostLabelById.get(firstWsHostId) ?? firstWsHostId;
+      out.push({
+        kind: "project",
+        key: `header:${group.key}`,
+        groupKey: group.key,
+        rawProjKey,
+        projRef,
+        fallbackTitle: group.title ?? rawProjKey,
+        count: group.items.length,
+        running: counts.get(`running:${rawProjKey}`) ?? 0,
+        pending: counts.get(`pending:${rawProjKey}`) ?? 0,
+        projHostLabel,
+        isCollapsed,
+      });
+      if (!isCollapsed) {
+        for (let i = 0; i < rows.length; i += 1) {
+          out.push({
+            kind: "workspace",
+            key: rows[i].key,
+            ref: rows[i],
+            spacerAfter: !hasMore && i === rows.length - 1,
+          });
+        }
+        if (hasMore) {
+          out.push({
+            kind: "more",
+            key: `more:${group.key}`,
+            groupKey: group.key,
+            full,
+            remaining: group.items.length - projectLimit,
+          });
+        }
+      }
+    }
+    return out;
+  }, [
+    totalVisible,
+    groupMode,
+    bucketsByKey,
+    normalizedQuery,
+    activeCollapsedBuckets,
+    activeExpandedProjects,
+    activeFullProjects,
+    projectGroups,
+    projectRefByKey,
+    projectLimit,
+    hostLabelById,
+    counts,
+  ]);
+
+  const bucketTitles = useMemo<Record<WorkspaceBucketKey, string>>(
+    () => ({
+      live: t("secLive"),
+      pinned: t("secPinned"),
+      today: t("secToday"),
+      week: t("secWeek"),
+      older: t("secOlder"),
+    }),
+    [t],
+  );
+  const bulkArchiveLabel = t("bulkArchive");
+  const showLessLabel = t("showLess");
+  const tRef = useRef(t);
+  tRef.current = t;
+
+  const renderMainItem = useCallback(
+    ({ item }: { item: MainListRow }) => {
+      if (item.kind === "workspace") {
+        const ref = item.ref;
+        const found = matches.get(ref.key);
+        const visible = visibleByWorkspace.get(ref.key);
+        return (
+          <WorkspaceRow
+            key={ref.key}
+            workspaceRef={ref}
+            selectionStore={selectionStore}
+            count={found?.length ?? visible?.length ?? 0}
+            needsPermission={permissionWorkspaceKeys.has(ref.key)}
+            host={hostLabelById.get(ref.hostId) ?? ref.hostId}
+            showProject={groupMode === "time"}
+            nowMs={nowMs}
+            timeBasis={timeBasis}
+            theme={theme}
+            appearance={appearance}
+            tokens={tokens}
+            compact={compact}
+            spacerAfter={item.spacerAfter}
+            strings={workspaceStrings}
+            onOpenWorkspace={onOpenWorkspace}
+            onActions={setTouchMenuWs}
+            onChats={handleOpenChats}
+          />
+        );
+      }
+      if (item.kind === "bucket") {
+        return (
+          <View style={{ marginBottom: item.isCollapsed ? 8 : 0 }}>
+            <Pressable
+              onPress={() => treeRef.current.toggleBucket(item.bucketKey)}
+              style={S.bucketRow}
             >
-              <Pressable
-                onPress={() => setSelectedLabel(null)}
-                style={pillStyle(selectedLabel === null)}
-              >
+              <View style={S.rowCenterGap5}>
+                <Icon
+                  name={item.isCollapsed ? "ChevronRight" : "ChevronDown"}
+                  size={11}
+                  color={theme.colors.foregroundMuted}
+                />
                 <Text
                   style={{
-                    fontSize: appearance.metaFontSize,
+                    fontSize: appearance.sectionFontSize,
+                    fontWeight: "500",
                     fontFamily: appearance.fontFamily,
-                    fontWeight: selectedLabel === null ? "500" : "400",
-                    color:
-                      selectedLabel === null
-                        ? theme.colors.foreground
-                        : theme.colors.foregroundMuted,
-                    opacity:
-                      selectedLabel === null
-                        ? appearance.titleActiveOpacity
-                        : appearance.metaOpacity,
+                    color: theme.colors.foregroundMuted,
+                    opacity: appearance.sectionOpacity,
+                    letterSpacing: 0.2,
                   }}
                 >
-                  {t("allLabels")}
+                  {bucketTitles[item.bucketKey]} · {item.count}
+                </Text>
+              </View>
+              {item.bucketKey === "older" && item.count > 0 ? (
+                <Pressable
+                  onPress={(e) => {
+                    e.stopPropagation?.();
+                    setBulkModalOpen(true);
+                  }}
+                  style={[S.bulkChip, { borderColor: tokens.softBorder }]}
+                >
+                  <Text
+                    style={{
+                      fontSize: appearance.sectionFontSize - 0.5,
+                      fontFamily: appearance.fontFamily,
+                      color: theme.colors.foregroundMuted,
+                      opacity: appearance.metaOpacity,
+                    }}
+                  >
+                    {bulkArchiveLabel}
+                  </Text>
+                </Pressable>
+              ) : null}
+            </Pressable>
+          </View>
+        );
+      }
+      if (item.kind === "project") {
+        return (
+          <View style={{ marginBottom: item.isCollapsed ? 8 : 0 }}>
+            {item.projRef ? (
+              <ProjectSectionHeader
+                projectRef={item.projRef}
+                fallbackTitle={item.fallbackTitle}
+                count={item.count}
+                running={item.running}
+                pending={item.pending}
+                hostLabel={item.projHostLabel}
+                showHostChip={showHostChip}
+                isCollapsed={item.isCollapsed}
+                theme={theme}
+                appearance={appearance}
+                groupKey={item.groupKey}
+                onToggle={handleToggleProject}
+                onCreateWorkspace={handleOpenProjectFromModal}
+              />
+            ) : (
+              <Pressable
+                onPress={() => handleToggleProject(item.groupKey)}
+                style={{
+                  flexDirection: "row",
+                  alignItems: "center",
+                  paddingHorizontal: 12,
+                  paddingVertical: 5,
+                  gap: 5,
+                }}
+              >
+                <Icon
+                  name={item.isCollapsed ? "ChevronRight" : "ChevronDown"}
+                  size={11}
+                  color={theme.colors.foregroundMuted}
+                />
+                <Text
+                  numberOfLines={1}
+                  style={{
+                    fontSize: appearance.sectionFontSize + 0.5,
+                    fontWeight: "500",
+                    fontFamily: appearance.fontFamily,
+                    color: theme.colors.foregroundMuted,
+                    opacity: appearance.sectionOpacity,
+                  }}
+                >
+                  {item.fallbackTitle} · {item.count}
                 </Text>
               </Pressable>
-              {availableLabels.map((lbl) => {
-                const selected = selectedLabel === lbl;
-                return (
+            )}
+          </View>
+        );
+      }
+      return (
+        <Pressable
+          onPress={() => treeRef.current.toggleFull(item.groupKey)}
+          style={S.moreRow}
+        >
+          <Text style={{ color: theme.colors.foregroundMuted, fontSize: appearance.metaFontSize }}>
+            {item.full ? showLessLabel : tRef.current("moreProjects", { count: item.remaining })}
+          </Text>
+        </Pressable>
+      );
+    },
+    [
+      matches,
+      visibleByWorkspace,
+      selectionStore,
+      permissionWorkspaceKeys,
+      hostLabelById,
+      groupMode,
+      nowMs,
+      timeBasis,
+      theme,
+      appearance,
+      tokens,
+      compact,
+      workspaceStrings,
+      onOpenWorkspace,
+      handleOpenChats,
+      bucketTitles,
+      bulkArchiveLabel,
+      showHostChip,
+      handleToggleProject,
+      handleOpenProjectFromModal,
+      showLessLabel,
+    ],
+  );
+
+  const segmentedOptions = useMemo(
+    () =>
+      [
+        { value: "time" as const, label: t("groupByTime"), icon: "Clock" },
+        { value: "project" as const, label: t("groupByProject"), icon: "Folder" },
+      ] as const,
+    [t],
+  );
+
+  const closeBulkModal = useCallback(() => setBulkModalOpen(false), []);
+  const closeNewWsModal = useCallback(() => setNewWsModalOpen(false), []);
+
+  return (
+    <View style={S.flex1Min0}>
+      {normalizedQuery ? (
+        <AgentSearchCollector
+          normalizedQuery={normalizedQuery}
+          visibleByWorkspace={visibleByWorkspace}
+          onMatches={handleSearchMatches}
+        />
+      ) : null}
+
+      <View style={[S.headerBox, { borderBottomColor: tokens.softBorder }]}>
+        <View style={S.rowCenterGap2}>
+          <Text
+            numberOfLines={1}
+            style={{
+              flex: 1,
+              marginLeft: 4,
+              fontSize: 13,
+              fontWeight: "600",
+              letterSpacing: 0.1,
+              color: theme.colors.foreground,
+              opacity: appearance.titleActiveOpacity,
+            }}
+          >
+            {t("workspaceList")}
+          </Text>
+          {!normalizedQuery && (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={t("collapseAll")}
+              style={S.iconBtn26}
+              onPress={() => treeRef.current.collapse(groupMode === "time")}
+            >
+              <Icon name="ChevronsDownUp" size={14} color={theme.colors.foregroundMuted} />
+            </Pressable>
+          )}
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={t("appearanceButton")}
+            onPress={() => setAppearanceModalOpen(true)}
+            style={S.iconBtn26}
+          >
+            <Icon name="SlidersHorizontal" size={14} color={theme.colors.foregroundMuted} />
+          </Pressable>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={t("sidebarSwitchToDefault")}
+            onPress={onSelectDefault}
+            style={S.iconBtn26}
+          >
+            <Icon name="PanelLeft" size={14} color={theme.colors.foregroundMuted} />
+          </Pressable>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={t("newWorkspace")}
+            onPress={() => setNewWsModalOpen(true)}
+            style={[S.iconBtn26, { marginLeft: 2, backgroundColor: tokens.newWsBg }]}
+          >
+            <Icon name="Plus" size={15} color={theme.colors.foreground} />
+          </Pressable>
+        </View>
+
+        <SidebarSearchBar
+          query={query}
+          onChangeQuery={setQuery}
+          compact={compact}
+          hasFilterToggle={Boolean(
+            hosts.length > 1 || availableLabels.length > 0 || selectedHostId || selectedLabel,
+          )}
+          filtersOpen={filtersOpen}
+          filterActive={filterActive}
+          onToggleFilters={handleToggleFilters}
+          theme={theme}
+          tokens={tokens}
+          searchPlaceholder={t("searchPlaceholder")}
+          clearLabel={t("clearChatSearch")}
+          filtersLabel={t("filters")}
+        />
+
+        {filtersOpen && (
+          <>
+            {hosts.length > 1 ? (
+              <ScrollView nestedScrollEnabled style={{ maxHeight: 62 }} showsVerticalScrollIndicator={false}>
+                <View style={S.pillWrap}>
+                  <Pressable onPress={() => onSelectHostId(null)} style={pillStyle(selectedHostId === null)}>
+                    <Text
+                      style={{
+                        fontSize: appearance.metaFontSize,
+                        fontFamily: appearance.fontFamily,
+                        fontWeight: selectedHostId === null ? "500" : "400",
+                        color:
+                          selectedHostId === null
+                            ? theme.colors.foreground
+                            : theme.colors.foregroundMuted,
+                        opacity:
+                          selectedHostId === null
+                            ? appearance.titleActiveOpacity
+                            : appearance.metaOpacity,
+                      }}
+                    >
+                      {t("allHosts")}
+                    </Text>
+                  </Pressable>
+                  {hosts.map((host) => {
+                    const selected = selectedHostId === host.serverId;
+                    let onlineColor = theme.colors.foregroundMuted;
+                    if (host.status === "online") {
+                      onlineColor = theme.colors.statusSuccess;
+                    } else if (host.status === "error") {
+                      onlineColor = theme.colors.statusDanger;
+                    }
+                    return (
+                      <Pressable
+                        key={host.serverId}
+                        onPress={() => onSelectHostId(selected ? null : host.serverId)}
+                        style={pillStyle(selected)}
+                      >
+                        <View style={[S.hostDot, { backgroundColor: onlineColor }]} />
+                        <Text
+                          numberOfLines={1}
+                          style={{
+                            fontSize: appearance.metaFontSize,
+                            fontFamily: appearance.fontFamily,
+                            fontWeight: selected ? "500" : "400",
+                            color: selected
+                              ? theme.colors.foreground
+                              : theme.colors.foregroundMuted,
+                            opacity: selected
+                              ? appearance.titleActiveOpacity
+                              : appearance.metaOpacity,
+                          }}
+                        >
+                          {host.label || host.serverId}
+                        </Text>
+                      </Pressable>
+                    );
+                  })}
+                </View>
+              </ScrollView>
+            ) : null}
+
+            {availableLabels.length > 0 ? (
+              <ScrollView nestedScrollEnabled style={{ maxHeight: 58 }} showsVerticalScrollIndicator={false}>
+                <View style={S.pillWrap}>
                   <Pressable
-                    key={lbl}
-                    onPress={() => setSelectedLabel(selected ? null : lbl)}
-                    style={pillStyle(selected)}
+                    onPress={() => setSelectedLabel(null)}
+                    style={pillStyle(selectedLabel === null)}
                   >
                     <Text
                       style={{
                         fontSize: appearance.metaFontSize,
                         fontFamily: appearance.fontFamily,
-                        fontWeight: selected ? "500" : "400",
-                        color: selected
-                          ? theme.colors.foreground
-                          : theme.colors.foregroundMuted,
-                        opacity: selected
-                          ? appearance.titleActiveOpacity
-                          : appearance.metaOpacity,
+                        fontWeight: selectedLabel === null ? "500" : "400",
+                        color:
+                          selectedLabel === null
+                            ? theme.colors.foreground
+                            : theme.colors.foregroundMuted,
+                        opacity:
+                          selectedLabel === null
+                            ? appearance.titleActiveOpacity
+                            : appearance.metaOpacity,
                       }}
                     >
-                      {lbl}
+                      {t("allLabels")}
                     </Text>
                   </Pressable>
-                );
-              })}
-            </View>
-          </ScrollView>
-        ) : null}
-        </>}
-        {/* Paseo-native SegmentedControl: By Time | By Project */}
+                  {availableLabels.map((lbl) => {
+                    const selected = selectedLabel === lbl;
+                    return (
+                      <Pressable
+                        key={lbl}
+                        onPress={() => setSelectedLabel(selected ? null : lbl)}
+                        style={pillStyle(selected)}
+                      >
+                        <Text
+                          style={{
+                            fontSize: appearance.metaFontSize,
+                            fontFamily: appearance.fontFamily,
+                            fontWeight: selected ? "500" : "400",
+                            color: selected
+                              ? theme.colors.foreground
+                              : theme.colors.foregroundMuted,
+                            opacity: selected
+                              ? appearance.titleActiveOpacity
+                              : appearance.metaOpacity,
+                          }}
+                        >
+                          {lbl}
+                        </Text>
+                      </Pressable>
+                    );
+                  })}
+                </View>
+              </ScrollView>
+            ) : null}
+          </>
+        )}
+
         <PaseoSegmentedControl<SidebarGroupMode>
           value={groupMode}
           onChange={handleGroupModeChange}
           theme={theme}
           appearance={appearance}
-          options={[
-            { value: "time", label: t("groupByTime"), icon: "Clock" },
-            { value: "project", label: t("groupByProject"), icon: "Folder" },
-          ]}
+          options={segmentedOptions}
         />
       </View>
 
-      {/* Main scrollable list (Time buckets or Project groups) */}
-      <ScrollView
-        style={{ flex: 1 }}
-        contentContainerStyle={{ paddingTop: 6, paddingBottom: 18 }}
-      >
-        {totalVisible === 0 ? (
-          <View style={{ padding: 24, alignItems: "center" }}>
-            <Text
-              style={{
-                fontSize: appearance.metaFontSize + 0.5,
-                fontFamily: appearance.fontFamily,
-                color: theme.colors.foregroundMuted,
-                opacity: appearance.metaOpacity,
-              }}
-            >
-              {hasFilters ? t("emptyFiltered") : t("emptyAll")}
-            </Text>
-          </View>
-        ) : (
-          <>
-            {(groupMode === "time"
-              ? BUCKET_ORDER
-              : []
-            ).map((bucketKey) => {
-              const refs = bucketsByKey.get(bucketKey);
-              if (!refs || refs.length === 0) return null;
-
-              const isCollapsed =
-                !normalizedQuery && tree.collapsedBuckets.includes(bucketKey);
-
-              return (
-                <View key={bucketKey} style={{ marginBottom: 8 }}>
-                  <Pressable
-                    onPress={() => tree.toggleBucket(bucketKey)}
-                    style={{
-                      flexDirection: "row",
-                      alignItems: "center",
-                      justifyContent: "space-between",
-                      paddingHorizontal: 12,
-                      paddingVertical: 5,
-                    }}
-                  >
-                    <View style={{ flexDirection: "row", alignItems: "center", gap: 5 }}>
-                      <Icon
-                        name={isCollapsed ? "ChevronRight" : "ChevronDown"}
-                        size={11}
-                        color={theme.colors.foregroundMuted}
-                      />
-                      <Text
-                        style={{
-                          fontSize: appearance.sectionFontSize,
-                          fontWeight: "500",
-                          fontFamily: appearance.fontFamily,
-                          color: theme.colors.foregroundMuted,
-                          opacity: appearance.sectionOpacity,
-                          letterSpacing: 0.2,
-                        }}
-                      >
-                        {sectionTitle(bucketKey)} · {refs.length}
-                      </Text>
-                    </View>
-
-                    {bucketKey === "older" && refs.length > 0 ? (
-                      <Pressable
-                        onPress={(e) => {
-                          e.stopPropagation?.();
-                          setBulkModalOpen(true);
-                        }}
-                        style={{
-                          paddingHorizontal: 6,
-                          paddingVertical: 2,
-                          borderRadius: 5,
-                          borderWidth: 1,
-                          borderColor: softBorder,
-                        }}
-                      >
-                        <Text
-                          style={{
-                            fontSize: appearance.sectionFontSize - 0.5,
-                            fontFamily: appearance.fontFamily,
-                            color: theme.colors.foregroundMuted,
-                            opacity: appearance.metaOpacity,
-                          }}
-                        >
-                          {t("bulkArchive")}
-                        </Text>
-                      </Pressable>
-                    ) : null}
-                  </Pressable>
-
-                  {!isCollapsed
-                    ? refs.map(renderWorkspace)
-                    : null}
-                </View>
-              );
-            })}
-
-            {groupMode === "project"
-              ? projectGroups.map((group) => {
-                  const rawProjKey = group.key.slice("proj:".length);
-                  const projRef = projectRefByKey.get(rawProjKey);
-                  const isCollapsed = !normalizedQuery && !tree.projects.includes(group.key);
-                  const full = tree.full.includes(group.key);
-                  const rows = full || normalizedQuery ? group.items : group.items.slice(0, projectLimit);
-                  const firstWsHostId = group.items[0]?.hostId ?? projRef?.hostId ?? "";
-                  const projHostLabel =
-                    hostLabelById.get(firstWsHostId) ?? firstWsHostId;
-
-                  return (
-                    <View key={group.key} style={{ marginBottom: 8 }}>
-                      {projRef ? (
-                        <ProjectSectionHeader
-                          projectRef={projRef}
-                          fallbackTitle={group.title ?? rawProjKey}
-                          count={group.items.length}
-                          running={counts.get(`running:${rawProjKey}`) ?? 0}
-                          pending={counts.get(`pending:${rawProjKey}`) ?? 0}
-                          hostLabel={projHostLabel}
-                          showHostChip={showHostChip}
-                          isCollapsed={isCollapsed}
-                          theme={theme}
-                          appearance={appearance}
-                          onToggle={() => tree.toggleProject(group.key)}
-                          onCreateWorkspace={handleOpenProject}
-                        />
-                      ) : (
-                        <Pressable
-                          onPress={() => tree.toggleProject(group.key)}
-                          style={{
-                            flexDirection: "row",
-                            alignItems: "center",
-                            paddingHorizontal: 12,
-                            paddingVertical: 5,
-                            gap: 5,
-                          }}
-                        >
-                          <Icon
-                            name={isCollapsed ? "ChevronRight" : "ChevronDown"}
-                            size={11}
-                            color={theme.colors.foregroundMuted}
-                          />
-                          <Text
-                            numberOfLines={1}
-                            style={{
-                              fontSize: appearance.sectionFontSize + 0.5,
-                              fontWeight: "500",
-                              fontFamily: appearance.fontFamily,
-                              color: theme.colors.foregroundMuted,
-                              opacity: appearance.sectionOpacity,
-                            }}
-                          >
-                            {group.title ?? rawProjKey} · {group.items.length}
-                          </Text>
-                        </Pressable>
-                      )}
-
-                      {!isCollapsed
-                        ? rows.map(renderWorkspace)
-                        : null}
-                      {!isCollapsed && !normalizedQuery && group.items.length > projectLimit ? (
-                        <Pressable onPress={() => tree.toggleFull(group.key)} style={{ paddingLeft: 24, paddingVertical: 6 }}>
-                          <Text style={{ color: theme.colors.foregroundMuted, fontSize: appearance.metaFontSize }}>
-                            {full ? t("showLess") : t("moreProjects", { count: group.items.length - projectLimit })}
-                          </Text>
-                        </Pressable>
-                      ) : null}
-                    </View>
-                  );
-                })
-              : null}
-          </>
-        )}
-      </ScrollView>
-
-      </View>
-      {/* New Workspace Project Picker Modal */}
-      <Modal
-        title={t("newWorkspaceModalTitle")}
-        open={newWsModalOpen}
-        onOpenChange={(open) => {
-          setNewWsModalOpen(open);
-          if (!open) setProjectSearchQuery("");
-        }}
-      >
-        <Modal.Content>
-          <View style={{ gap: 10 }}>
-            <View
-              style={{
-                flexDirection: "row",
-                alignItems: "center",
-                height: 34,
-                borderRadius: 8,
-                borderWidth: 1,
-                borderColor: theme.colors.border,
-                backgroundColor: theme.colors.surface1,
-                paddingHorizontal: 9,
-                gap: 6,
-              }}
-            >
-              <Icon name="Search" size={13} color={theme.colors.foregroundMuted} />
-              <TextInput
-                value={projectSearchQuery}
-                onChangeText={setProjectSearchQuery}
-                placeholder={t("searchProjectPlaceholder")}
-                placeholderTextColor={theme.colors.foregroundMuted}
-                style={{
-                  flex: 1,
-                  fontSize: 12.5,
-                  fontFamily: appearance.fontFamily,
-                  color: theme.colors.foreground,
-                  paddingVertical: 0,
-                }}
-              />
-              {projectSearchQuery ? (
-                <Pressable onPress={() => setProjectSearchQuery("")} style={{ padding: 2 }}>
-                  <Icon name="X" size={12} color={theme.colors.foregroundMuted} />
-                </Pressable>
-              ) : null}
-            </View>
-
-            {projectRefs.length === 0 ? (
-              <View style={{ paddingVertical: 18, alignItems: "center" }}>
-                <Text
-                  style={{
-                    fontSize: 12.5,
-                    fontFamily: appearance.fontFamily,
-                    color: theme.colors.foregroundMuted,
-                  }}
-                >
-                  {t("noProjects")}
-                </Text>
-              </View>
-            ) : (
-              <View style={{ gap: 2 }}>
-                {projectRefs.map((pRef) => (
-                  <ProjectPickerRow
-                    key={pRef.key}
-                    projectRef={pRef}
-                    hostLabel={hostLabelById.get(pRef.hostId) ?? pRef.hostId}
-                    showHostChip={showHostChip}
-                    filterQuery={projectSearchQuery.trim().toLowerCase()}
-                    theme={theme}
-                    appearance={appearance}
-                    onSelect={handleOpenProject}
-                  />
-                ))}
-              </View>
-            )}
-          </View>
-        </Modal.Content>
-      </Modal>
-
-      {/* Quick Appearance & Font Settings Modal */}
-      <Modal
-        title={t("appearanceButton")}
-        open={appearanceModalOpen}
-        onOpenChange={setAppearanceModalOpen}
-      >
-        <Modal.Content>
-          <AppearanceSettingsControls theme={theme} />
-        </Modal.Content>
-      </Modal>
-
-      {/* Rename & Labels Modal */}
-      <EditWorkspaceModal
-        workspace={editingWs}
-        availableLabels={availableLabels}
-        theme={theme}
-        appearance={appearance}
-        onClose={() => setEditingWs(null)}
-        onSave={handleSaveEdit}
+      <MemoizedMainList
+        data={mainRows}
+        renderItem={renderMainItem}
+        compact={compact}
+        emptyText={hasFilters ? t("emptyFiltered") : t("emptyAll")}
+        metaFontSize={appearance.metaFontSize}
+        fontFamily={appearance.fontFamily}
+        mutedColor={theme.colors.foregroundMuted}
+        metaOpacity={appearance.metaOpacity}
       />
 
-      {/* Touch / Mobile Action Modal */}
-      <Modal
-        title={touchMenuWs ? getWorkspaceDisplayTitle(touchMenuWs) : t("moreActions")}
-        open={Boolean(touchMenuWs)}
-        onOpenChange={(open) => {
-          if (!open) setTouchMenuWs(null);
-        }}
-      >
-        <Modal.Content>
-          {touchMenuWs ? (
+      {newWsModalOpen ? (
+        <NewWorkspaceModal
+          projectRefs={projectRefs}
+          hostLabelById={hostLabelById}
+          showHostChip={showHostChip}
+          theme={theme}
+          appearance={appearance}
+          onSelectProject={handleOpenProjectFromModal}
+          onClose={closeNewWsModal}
+        />
+      ) : null}
+
+      {appearanceModalOpen ? (
+        <Modal
+          title={t("appearanceButton")}
+          open={appearanceModalOpen}
+          onOpenChange={setAppearanceModalOpen}
+        >
+          <Modal.Content>
+            <AppearanceSettingsControls theme={theme} />
+          </Modal.Content>
+        </Modal>
+      ) : null}
+
+      {editingWs ? (
+        <EditWorkspaceModal
+          workspace={editingWs}
+          availableLabels={availableLabels}
+          theme={theme}
+          appearance={appearance}
+          onClose={() => setEditingWs(null)}
+          onSave={handleSaveEdit}
+        />
+      ) : null}
+
+      {touchMenuWs ? (
+        <Modal
+          title={getWorkspaceDisplayTitle(touchMenuWs)}
+          open
+          onOpenChange={(open) => {
+            if (!open) setTouchMenuWs(null);
+          }}
+        >
+          <Modal.Content>
             <View style={{ gap: 8 }}>
-              <Text style={{ color: theme.colors.foregroundMuted }}>{[hostLabelById.get(touchMenuWs.hostId), touchMenuWs.projectDisplayName, ...touchMenuWs.labels, formatRelativeTime(getWorkspaceActivityMs(touchMenuWs, timeBasis), nowMs, t("justNow"))].filter(Boolean).join(" · ")}</Text>
+              <Text style={{ color: theme.colors.foregroundMuted }}>
+                {[
+                  hostLabelById.get(touchMenuWs.hostId),
+                  touchMenuWs.projectDisplayName,
+                  ...touchMenuWs.labels,
+                  formatRelativeTime(
+                    getWorkspaceActivityMs(touchMenuWs, timeBasis),
+                    nowMs,
+                    t("justNow"),
+                  ),
+                ]
+                  .filter(Boolean)
+                  .join(" · ")}
+              </Text>
               <Pressable
                 onPress={() => {
-                  const target = touchMenuWs;
+                  const wsTarget = touchMenuWs;
                   setTouchMenuWs(null);
-                  void handleTogglePin(target);
+                  void handleTogglePin(wsTarget);
                 }}
                 style={{
                   flexDirection: "row",
@@ -2011,9 +3450,9 @@ export function FocusSidebarView({
 
               <Pressable
                 onPress={() => {
-                  const target = touchMenuWs;
+                  const wsTarget = touchMenuWs;
                   setTouchMenuWs(null);
-                  setEditingWs(target);
+                  setEditingWs(wsTarget);
                 }}
                 style={{
                   flexDirection: "row",
@@ -2038,9 +3477,9 @@ export function FocusSidebarView({
 
               <Pressable
                 onPress={() => {
-                  const target = touchMenuWs;
+                  const wsTarget = touchMenuWs;
                   setTouchMenuWs(null);
-                  setArchiveTarget(target);
+                  setArchiveTarget(wsTarget);
                 }}
                 style={{
                   flexDirection: "row",
@@ -2048,7 +3487,11 @@ export function FocusSidebarView({
                   gap: 10,
                   padding: 12,
                   borderRadius: 8,
-                  backgroundColor: withAlpha(theme.colors.statusDanger, 0.12, theme.colors.surface1),
+                  backgroundColor: withAlpha(
+                    theme.colors.statusDanger,
+                    0.12,
+                    theme.colors.surface1,
+                  ),
                 }}
               >
                 <Icon name="Archive" size={15} color={theme.colors.statusDanger} />
@@ -2064,121 +3507,460 @@ export function FocusSidebarView({
                 </Text>
               </Pressable>
             </View>
-          ) : null}
-        </Modal.Content>
-      </Modal>
+          </Modal.Content>
+        </Modal>
+      ) : null}
 
-      {archiveTarget && <Modal open title={t("archive")} onOpenChange={(open) => { if (!open) setArchiveTarget(null); }}>
-        <Modal.Content>
-          <Text style={{ color: theme.colors.foreground }}>{t("archiveWorkspacePrompt", { name: getWorkspaceDisplayTitle(archiveTarget) })}</Text>
-          <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: 20 }}>
-            <Pressable onPress={() => setArchiveTarget(null)}><Text style={{ color: theme.colors.foreground }}>{t("cancel")}</Text></Pressable>
-            <Pressable onPress={() => { setArchiveTarget(null); void handleArchive(archiveTarget); }}><Text style={{ color: theme.colors.statusDanger }}>{t("archive")}</Text></Pressable>
-          </View>
-        </Modal.Content>
-      </Modal>}
-      {/* Bulk Archive Modal */}
-      <Modal
-        title={t("bulkModalTitle")}
-        open={bulkModalOpen}
-        onOpenChange={(open) => {
-          if (!open && !bulkBusy) setBulkModalOpen(false);
-        }}
-      >
-        <Modal.Content>
-          <View style={{ gap: 12 }}>
-            <Text
-              style={{
-                fontSize: 12.5,
-                lineHeight: 18,
-                fontFamily: appearance.fontFamily,
-                color: theme.colors.foregroundMuted,
-              }}
-            >
-              {t("bulkModalDesc")}
+      {archiveTarget ? (
+        <Modal
+          open
+          title={t("archive")}
+          onOpenChange={(open) => {
+            if (!open) setArchiveTarget(null);
+          }}
+        >
+          <Modal.Content>
+            <Text style={{ color: theme.colors.foreground }}>
+              {t("archiveWorkspacePrompt", { name: getWorkspaceDisplayTitle(archiveTarget) })}
             </Text>
-
-            {older30dRefs.length > 0 ? (
-              <Pressable
-                disabled={bulkBusy}
-                onPress={() => {
-                  void handleBulkArchive(older30dRefs);
-                }}
-                style={{
-                  paddingVertical: 10,
-                  paddingHorizontal: 14,
-                  borderRadius: 8,
-                  backgroundColor: theme.colors.accent,
-                  alignItems: "center",
-                  opacity: bulkBusy ? 0.6 : 1,
-                }}
-              >
-                <Text
-                  style={{
-                    fontSize: 13,
-                    fontWeight: "600",
-                    fontFamily: appearance.fontFamily,
-                    color: theme.colors.accentForeground,
-                  }}
-                >
-                  {bulkBusy
-                    ? t("archiving")
-                    : t("bulkArchive30d", { count: older30dRefs.length })}
-                </Text>
+            <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: 20 }}>
+              <Pressable onPress={() => setArchiveTarget(null)}>
+                <Text style={{ color: theme.colors.foreground }}>{t("cancel")}</Text>
               </Pressable>
-            ) : null}
-
-            <Pressable
-              disabled={bulkBusy || olderAllRefs.length === 0}
-              onPress={() => {
-                void handleBulkArchive(olderAllRefs);
-              }}
-              style={{
-                paddingVertical: 10,
-                paddingHorizontal: 14,
-                borderRadius: 8,
-                borderWidth: 1,
-                borderColor: withAlpha(theme.colors.statusDanger, 0.5, theme.colors.border),
-                backgroundColor: withAlpha(theme.colors.statusDanger, 0.1, "transparent"),
-                alignItems: "center",
-                opacity: bulkBusy || olderAllRefs.length === 0 ? 0.5 : 1,
-              }}
-            >
-              <Text
-                style={{
-                  fontSize: 13,
-                  fontWeight: "600",
-                  fontFamily: appearance.fontFamily,
-                  color: theme.colors.statusDanger,
+              <Pressable
+                onPress={() => {
+                  const wsTarget = archiveTarget;
+                  setArchiveTarget(null);
+                  void handleArchive(wsTarget);
                 }}
               >
-                {bulkBusy
-                  ? t("archiving")
-                  : t("bulkArchiveAllOlder", { count: olderAllRefs.length })}
-              </Text>
-            </Pressable>
+                <Text style={{ color: theme.colors.statusDanger }}>{t("archive")}</Text>
+              </Pressable>
+            </View>
+          </Modal.Content>
+        </Modal>
+      ) : null}
 
-            <Pressable
-              disabled={bulkBusy}
-              onPress={() => setBulkModalOpen(false)}
-              style={{
-                paddingVertical: 8,
-                alignItems: "center",
-              }}
-            >
-              <Text
-                style={{
-                  fontSize: 12.5,
-                  fontFamily: appearance.fontFamily,
-                  color: theme.colors.foregroundMuted,
-                }}
-              >
-                {t("cancel")}
-              </Text>
-            </Pressable>
-          </View>
-        </Modal.Content>
-      </Modal>
+      {bulkModalOpen ? (
+        <BulkArchiveModal
+          selectedHostId={selectedHostId}
+          nowMs={nowMs}
+          timeBasis={timeBasis}
+          olderAllRefs={olderAllRefs}
+          theme={theme}
+          appearance={appearance}
+          onClose={closeBulkModal}
+        />
+      ) : null}
+    </View>
+  );
+});
+
+// ---------------------------------------------------------------------------
+// SidebarDataShell: owns agent/host/project/label collections.
+// NEVER receives `active` or `pickerTarget` so clicking workspaces/chats
+// or opening/closing ChatPicker does NOT re-run these queries!
+// ---------------------------------------------------------------------------
+interface SidebarDataShellProps {
+  theme: PluginTheme;
+  compact: boolean;
+  workspaceLayout: (id: string) => PluginWorkspaceLayout;
+  selectionStore: SelectionStore;
+  pickerDataStore: PickerDataStore;
+  treeBridgeRef: MutableRefObject<SidebarTreeBridge | null>;
+  onOpenWorkspace: (ref: WorkspaceRef) => void;
+  onOpenProject: (ref: ProjectRef) => void;
+  onOpenPicker: (target: ChatTarget) => void;
+  onSelectDefault: () => void;
+}
+
+const SidebarDataShell = memo(function SidebarDataShell({
+  theme,
+  compact,
+  workspaceLayout,
+  selectionStore,
+  pickerDataStore,
+  treeBridgeRef,
+  onOpenWorkspace,
+  onOpenProject,
+  onOpenPicker,
+  onSelectDefault,
+}: SidebarDataShellProps) {
+  const paseo = usePaseo();
+  const hosts = useHosts();
+  const {
+    values: appearanceSettingsValues,
+    updateField: updateAppearanceField,
+  } = useAppearanceSettingsState();
+  const appearance = useStableAppearance(appearanceSettingsValues, theme);
+  const themeTokens = useMemo(
+    () => buildSidebarThemeTokens(theme, appearance),
+    [theme, appearance],
+  );
+
+  const [selectedHostId, setSelectedHostId] = useState<string | null>(null);
+  const [nowMs, setNowMs] = useState(() => Date.now());
+
+  useEffect(() => {
+    const timer = setInterval(() => setNowMs(Date.now()), 60_000);
+    return () => clearInterval(timer);
+  }, []);
+
+  const hostLabelById = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const h of hosts) {
+      map.set(h.serverId, h.label || h.serverId);
+    }
+    return map;
+  }, [hosts]);
+
+  useEffect(() => {
+    if (selectedHostId && !hostLabelById.has(selectedHostId)) {
+      setSelectedHostId(null);
+    }
+  }, [selectedHostId, hostLabelById]);
+
+  const labelGroups = useWorkspaces(
+    useMemo(
+      () => ({
+        ...(selectedHostId ? { hosts: [selectedHostId] } : {}),
+        where: (ws: PluginWorkspaceSnapshot) =>
+          !ws.background && !ws.archivingAt && ws.labels.length > 0,
+        groupBy: (ws: PluginWorkspaceSnapshot) => ws.labels,
+      }),
+      [selectedHostId],
+    ),
+  );
+
+  const availableLabels = useMemo(
+    () => labelGroups.map((g) => g.key).sort((a, b) => a.localeCompare(b)),
+    [labelGroups],
+  );
+
+  const projectRefs = useProjects(
+    useMemo(() => (selectedHostId ? { hosts: [selectedHostId] } : undefined), [selectedHostId]),
+  );
+
+  const projectRefByKey = useMemo(() => {
+    const map = new Map<string, ProjectRef>();
+    for (const ref of projectRefs) {
+      map.set(ref.key, ref);
+    }
+    return map;
+  }, [projectRefs]);
+
+  const groups = useAgents(
+    useMemo(
+      () => ({
+        where: (a: PluginAgentSnapshot) => !a.background,
+        groupBy: (a: PluginAgentSnapshot) => ({ key: a.workspace.key, title: a.workspaceId }),
+        orderBy: (a: PluginAgentSnapshot, b: PluginAgentSnapshot) =>
+          b.lastActivityAt.localeCompare(a.lastActivityAt) || a.ref.key.localeCompare(b.ref.key),
+      }),
+      [],
+    ),
+  );
+
+  // Layouts are scoped to this plugin installation. Never guess another host's tabs.
+  const layoutsCacheRef = useRef<Map<string, PluginWorkspaceLayout>>(new Map());
+  const layouts = useMemo(() => {
+    const result = new Map<string, PluginWorkspaceLayout>();
+    for (const group of groups) {
+      const first = group.items[0];
+      if (!first || !group.title) continue;
+      try {
+        if (paseo.agents.ref(first.id).address.serverId === first.hostId) {
+          result.set(group.key, workspaceLayout(group.title));
+        }
+      } catch {
+        /* disconnected host */
+      }
+    }
+    const prev = layoutsCacheRef.current;
+    if (
+      result.size === prev.size &&
+      Array.from(result.entries()).every(([k, v]) => prev.get(k) === v)
+    ) {
+      return prev;
+    }
+    layoutsCacheRef.current = result;
+    return result;
+  }, [groups, paseo, workspaceLayout]);
+
+  const [revision, setRevision] = useState(0);
+  useEffect(() => {
+    const refresh = () => setRevision((n) => n + 1);
+    const cleanups = Array.from(layouts.values(), (l) => l.subscribe(refresh));
+    return () => {
+      for (const unsubscribe of cleanups) {
+        unsubscribe();
+      }
+    };
+  }, [layouts]);
+
+  const running = useAgents(
+    useMemo(
+      () => ({
+        where: (a: PluginAgentSnapshot) => !a.background && a.status === "running",
+      }),
+      [],
+    ),
+  );
+
+  const previous = useRef<{ running: Set<string>; chats: Map<string, readonly AgentRef[]> } | null>(
+    null,
+  );
+  const ordered = useMemo(() => {
+    const prior = previous.current;
+    const started = new Set(
+      running.filter((ref) => !prior?.running.has(ref.key)).map((ref) => ref.key),
+    );
+    const chats = new Map<string, readonly AgentRef[]>();
+    for (const group of groups) {
+      chats.set(group.key, keepChatOrder(group.items, prior?.chats.get(group.key), started));
+    }
+    return { running: new Set(running.map((ref) => ref.key)), chats };
+  }, [groups, running]);
+  useEffect(() => {
+    previous.current = ordered;
+  }, [ordered]);
+
+  const visibleByWorkspace = useMemo(() => {
+    const result = new Map(ordered.chats);
+    for (const [wsKey, wsLayout] of layouts) {
+      const tabs = agentTabs(wsLayout);
+      // Only a missing layout falls back to recent chats. A known empty layout stays empty.
+      if (tabs) result.set(wsKey, result.get(wsKey)!.filter((ref) => tabs.has(ref.id)));
+    }
+    return result;
+  }, [ordered, layouts, revision]);
+
+  const permissionGroups = useAgents(
+    useMemo(
+      () => ({
+        where: (a: PluginAgentSnapshot) => !a.background && a.attentionReason === "permission",
+        groupBy: (a: PluginAgentSnapshot) => a.workspace.key,
+      }),
+      [],
+    ),
+  );
+
+  const permissionWorkspaceKeys = useMemo(() => {
+    const set = new Set<string>();
+    for (const group of permissionGroups) {
+      const visible = visibleByWorkspace.get(group.key);
+      if (!visible?.length) continue;
+      if (group.items.length === 1) {
+        const targetKey = group.items[0].key;
+        if (visible.some((ref) => ref.key === targetKey)) set.add(group.key);
+      } else {
+        const permKeys = new Set(group.items.map((ref) => ref.key));
+        if (visible.some((ref) => permKeys.has(ref.key))) set.add(group.key);
+      }
+    }
+    return set;
+  }, [permissionGroups, visibleByWorkspace]);
+
+  // Publish latest live snapshot for ChatPicker without re-rendering SidebarDataShell on picker open/close.
+  const liveSnapshot = useMemo<PickerLiveSnapshot>(
+    () => ({
+      visibleByWorkspace,
+      layouts,
+      hostLabelById,
+      appearance,
+      themeTokens,
+      nowMs,
+    }),
+    [visibleByWorkspace, layouts, hostLabelById, appearance, themeTokens, nowMs],
+  );
+  // Ensure initial snapshot is available before ChatPicker mounts, and notify open picker synchronously on updates.
+  if (!pickerDataStore.get()) {
+    pickerDataStore.publish(liveSnapshot);
+  }
+  useLayoutEffect(() => {
+    pickerDataStore.publish(liveSnapshot);
+  }, [pickerDataStore, liveSnapshot]);
+
+  return (
+    <SidebarListShell
+      theme={theme}
+      compact={compact}
+      appearance={appearance}
+      tokens={themeTokens}
+      appearanceSettingsValues={appearanceSettingsValues}
+      updateAppearanceField={updateAppearanceField}
+      nowMs={nowMs}
+      hosts={hosts}
+      hostLabelById={hostLabelById}
+      selectedHostId={selectedHostId}
+      onSelectHostId={setSelectedHostId}
+      availableLabels={availableLabels}
+      projectRefs={projectRefs}
+      projectRefByKey={projectRefByKey}
+      visibleByWorkspace={visibleByWorkspace}
+      permissionWorkspaceKeys={permissionWorkspaceKeys}
+      selectionStore={selectionStore}
+      treeBridgeRef={treeBridgeRef}
+      onOpenWorkspace={onOpenWorkspace}
+      onOpenProject={onOpenProject}
+      onOpenPicker={onOpenPicker}
+      onSelectDefault={onSelectDefault}
+    />
+  );
+});
+
+// ---------------------------------------------------------------------------
+// ActiveTreeFollower: isolated single-entity observer for `active.workspace`.
+// Only triggers a state update in useSidebarTree when a collapsed bucket/project needs to open.
+// ---------------------------------------------------------------------------
+function ActiveTreeFollower({
+  active,
+  treeBridgeRef,
+}: {
+  active: PluginSidebarViewProps["active"];
+  treeBridgeRef: MutableRefObject<SidebarTreeBridge | null>;
+}) {
+  const selected = useWorkspace(active.workspace ?? "", (ws): ActiveFollowSnapshot => ({
+    project: `proj:${ws.project.key}`,
+    indicator: ws.indicator,
+    pinnedAt: ws.pinnedAt,
+    createdAt: ws.createdAt,
+    lastPromptAt: ws.lastPromptAt,
+    statusEnteredAt: ws.statusEnteredAt,
+  }));
+  const current = JSON.stringify([active.workspace?.key, active.agent?.key]);
+
+  useLayoutEffect(() => {
+    if (!selected) return;
+    treeBridgeRef.current?.follow(selected, current);
+  }, [selected, current, treeBridgeRef]);
+
+  return null;
+}
+
+// ---------------------------------------------------------------------------
+// FocusSidebarView: thin outer shell stabilizing host props and isolating `active` & `pickerTarget`.
+// ---------------------------------------------------------------------------
+interface FocusSidebarViewProps extends PluginSidebarViewProps {
+  workspaceLayout: (id: string) => PluginWorkspaceLayout;
+  onSelectDefault: () => void;
+}
+
+export function FocusSidebarView({
+  theme,
+  layout,
+  active,
+  navigation,
+  workspaceLayout,
+  onSelectDefault,
+}: FocusSidebarViewProps) {
+  const stableTheme = useStableTheme(theme);
+  const compact = layout.compact;
+  const compactRef = useRef(compact);
+  compactRef.current = compact;
+
+  const navigationRef = useRef(navigation);
+  navigationRef.current = navigation;
+  const handleOpenWorkspace = useCallback(
+    (ref: WorkspaceRef) => navigationRef.current.openWorkspace(ref),
+    [],
+  );
+  const handleOpenProject = useCallback(
+    (ref: ProjectRef) => navigationRef.current.openProject(ref),
+    [],
+  );
+
+  const workspaceLayoutRef = useRef(workspaceLayout);
+  workspaceLayoutRef.current = workspaceLayout;
+  const stableWorkspaceLayout = useCallback(
+    (id: string) => workspaceLayoutRef.current(id),
+    [],
+  );
+
+  const onSelectDefaultRef = useRef(onSelectDefault);
+  onSelectDefaultRef.current = onSelectDefault;
+  const stableOnSelectDefault = useCallback(() => onSelectDefaultRef.current(), []);
+
+  const [pickerTarget, setPickerTarget] = useState<ChatTarget | null>(null);
+
+  const selectionStoreRef = useRef<SelectionStore | null>(null);
+  if (!selectionStoreRef.current) {
+    selectionStoreRef.current = new SelectionStore({
+      activeWorkspace: active.workspace?.key ?? null,
+      selectedWorkspace: null,
+      activeAgent: active.agent?.key ?? null,
+    });
+  }
+  const selectionStore = selectionStoreRef.current;
+
+  const pickerDataStoreRef = useRef<PickerDataStore | null>(null);
+  if (!pickerDataStoreRef.current) {
+    pickerDataStoreRef.current = new PickerDataStore();
+  }
+  const pickerDataStore = pickerDataStoreRef.current;
+
+  const treeBridgeRef = useRef<SidebarTreeBridge | null>(null);
+
+  const activeWorkspaceKey = active.workspace?.key ?? null;
+  const activeAgentKey = active.agent?.key ?? null;
+  const selectedWorkspaceKey = pickerTarget?.ref.key ?? null;
+
+  useLayoutEffect(() => {
+    selectionStore.set("activeWorkspace", activeWorkspaceKey);
+  }, [selectionStore, activeWorkspaceKey]);
+
+  useLayoutEffect(() => {
+    selectionStore.set("activeAgent", activeAgentKey);
+  }, [selectionStore, activeAgentKey]);
+
+  useLayoutEffect(() => {
+    selectionStore.set("selectedWorkspace", selectedWorkspaceKey);
+  }, [selectionStore, selectedWorkspaceKey]);
+
+  const handleDismissPicker = useCallback(() => setPickerTarget(null), []);
+  const handleSelectChat = useCallback((ref: AgentRef) => {
+    navigationRef.current.openAgent(ref);
+    if (compactRef.current) {
+      setPickerTarget(null);
+    }
+  }, []);
+
+  const isPureBlack = stableTheme.colors.surface0.toLowerCase() === "#000000";
+
+  return (
+    <View style={[S.flex1Min0, isPureBlack ? S.rootPureBlack : S.rootTransparent]}>
+      <View
+        style={S.flex1Min0}
+        pointerEvents={compact && pickerTarget ? "none" : "auto"}
+        accessibilityElementsHidden={Boolean(compact && pickerTarget)}
+        importantForAccessibility={compact && pickerTarget ? "no-hide-descendants" : "auto"}
+      >
+        <SidebarDataShell
+          theme={stableTheme}
+          compact={compact}
+          workspaceLayout={stableWorkspaceLayout}
+          selectionStore={selectionStore}
+          pickerDataStore={pickerDataStore}
+          treeBridgeRef={treeBridgeRef}
+          onOpenWorkspace={handleOpenWorkspace}
+          onOpenProject={handleOpenProject}
+          onOpenPicker={setPickerTarget}
+          onSelectDefault={stableOnSelectDefault}
+        />
+      </View>
+      {pickerTarget ? (
+        <ChatPicker
+          key={pickerTarget.ref.key}
+          target={pickerTarget}
+          pickerDataStore={pickerDataStore}
+          selectionStore={selectionStore}
+          compact={compact}
+          onDismiss={handleDismissPicker}
+          onSelect={handleSelectChat}
+          theme={stableTheme}
+        />
+      ) : null}
+      <ActiveTreeFollower active={active} treeBridgeRef={treeBridgeRef} />
     </View>
   );
 }
