@@ -55,6 +55,7 @@ import type { AppearanceSettings, SidebarGroupMode, SidebarTimeBasis } from "../
 import { resolveAppearance, type ResolvedAppearance } from "./appearance";
 import { messages } from "./i18n";
 import {
+  AGENT_PINNED_META_KEY,
   agentPriority,
   keepChatOrder,
   BUCKET_ORDER,
@@ -63,6 +64,7 @@ import {
   formatRelativeTime,
   getAgentDisplayTitle,
   getAgentDotColor,
+  getAgentPinnedAt,
   getLabelColor,
   getWorkspaceActivityMs,
   getWorkspaceDisplayTitle,
@@ -70,6 +72,7 @@ import {
   isLiveIndicator,
   isOlderThanDays,
   matchesWorkspaceQuery,
+  parseIsoMs,
   type WorkspaceBucketKey,
 } from "./model";
 import {
@@ -111,6 +114,8 @@ const S = StyleSheet.create({
   wsDotWrap: { width: 12, height: 12, marginLeft: -2, alignItems: "center", justifyContent: "center", borderRadius: 6 },
   wsDot: { width: 6, height: 6, borderRadius: 3 },
   wsActionBtn: { alignItems: "center", justifyContent: "center", overflow: "hidden" },
+  wsQuickBtn: { paddingHorizontal: 4, paddingVertical: 3, borderRadius: 4, alignItems: "center", justifyContent: "center" },
+  wsQuickConfirmBtn: { paddingHorizontal: 5, paddingVertical: 2, borderRadius: 4, alignItems: "center", justifyContent: "center" },
   wsCountPill: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 3, paddingHorizontal: 5.5, paddingVertical: 2, borderRadius: 99 },
   wsSubRow: { flexDirection: "row", alignItems: "center", gap: 5, paddingLeft: 18, paddingRight: 3 },
   wsTagWrap: { paddingHorizontal: 5, paddingVertical: 0.5, borderRadius: 4, flexShrink: 1, minWidth: 0 },
@@ -118,8 +123,11 @@ const S = StyleSheet.create({
   agentBtnBase: { flexDirection: "row", alignItems: "center", flex: 1, minWidth: 0, gap: 8 },
   agentDotWrap: { width: 11, height: 11, marginLeft: -2, borderRadius: 99, alignItems: "center", justifyContent: "center", flexShrink: 0 },
   agentDot: { width: 5.5, height: 5.5, borderRadius: 99 },
-  agentCloseCompact: { padding: 13 },
+  agentCloseCompact: { width: 28, height: 36, alignItems: "center", justifyContent: "center" },
   agentCloseDesktop: { padding: 8 },
+  agentActionCompact: { width: 28, height: 36, alignItems: "center", justifyContent: "center" },
+  agentActionDesktop: { width: 24, height: 28, alignItems: "center", justifyContent: "center" },
+  agentActionHidden: { width: 0, opacity: 0, overflow: "hidden" },
   headerBox: { paddingHorizontal: 10, paddingVertical: 8, gap: 7, borderBottomWidth: 1 },
   iconBtn26: { width: 26, height: 26, borderRadius: 6, alignItems: "center", justifyContent: "center" },
   searchWrap: { flexDirection: "row", alignItems: "center", gap: 7, paddingLeft: 9, paddingRight: 5, borderRadius: 7, borderWidth: 1 },
@@ -401,6 +409,8 @@ interface SidebarThemeTokens {
   wsCountTextNormal: TextStyle;
   wsCountTextPill: TextStyle;
   wsWarnText: TextStyle;
+  wsConfirmDangerBg: string;
+  wsConfirmDangerText: TextStyle;
   agentTitleNormal: TextStyle;
   agentTitleActive: TextStyle;
   agentMetaTime: TextStyle;
@@ -494,6 +504,13 @@ function buildSidebarThemeTokens(theme: PluginTheme, appearance: ResolvedAppeara
       fontVariant: ["tabular-nums"],
     },
     wsWarnText: { ...metaBase, fontWeight: "500", color: c.statusWarning },
+    wsConfirmDangerBg: withAlpha(c.statusDanger, isLight ? 0.14 : 0.16, c.surface2),
+    wsConfirmDangerText: {
+      fontSize: appearance.metaFontSize - 0.5,
+      fontWeight: "600",
+      fontFamily: appearance.fontFamily,
+      color: c.statusDanger,
+    },
     agentTitleNormal: {
       flex: 1,
       fontSize: appearance.titleFontSize,
@@ -538,8 +555,13 @@ interface AgentRowStrings {
   statusRunning: string;
   statusAttention: string;
   closeChat: string;
+  pinChat: string;
+  unpinChat: string;
   archiveChat: string;
   archiveChatWarning: string;
+  toastChatPinned: string;
+  toastChatUnpinned: string;
+  toastChatArchived: string;
   cancel: string;
 }
 
@@ -555,8 +577,13 @@ function useStableAgentStrings(t: TranslateFn, host: string): AgentRowStrings {
     statusRunning: t("statusRunning"),
     statusAttention: t("statusAttention"),
     closeChat: t("closeChat"),
+    pinChat: t("pinChat"),
+    unpinChat: t("unpinChat"),
     archiveChat: t("archiveChat"),
     archiveChatWarning: t("archiveChatWarning", { host }),
+    toastChatPinned: t("toastChatPinned"),
+    toastChatUnpinned: t("toastChatUnpinned"),
+    toastChatArchived: t("toastChatArchived"),
     cancel: t("cancel"),
   };
   const prev = ref.current;
@@ -569,8 +596,13 @@ function useStableAgentStrings(t: TranslateFn, host: string): AgentRowStrings {
     prev.statusRunning === next.statusRunning &&
     prev.statusAttention === next.statusAttention &&
     prev.closeChat === next.closeChat &&
+    prev.pinChat === next.pinChat &&
+    prev.unpinChat === next.unpinChat &&
     prev.archiveChat === next.archiveChat &&
     prev.archiveChatWarning === next.archiveChatWarning &&
+    prev.toastChatPinned === next.toastChatPinned &&
+    prev.toastChatUnpinned === next.toastChatUnpinned &&
+    prev.toastChatArchived === next.toastChatArchived &&
     prev.cancel === next.cancel
   ) {
     return prev;
@@ -584,6 +616,11 @@ interface WorkspaceRowStrings {
   secPinned: string;
   moreActions: string;
   statusNeedsInput: string;
+  pin: string;
+  unpin: string;
+  edit: string;
+  archive: string;
+  confirmArchive: string;
   openChats: (count: number) => string;
   openChatsSample: string;
 }
@@ -597,6 +634,11 @@ function useStableWorkspaceStrings(t: TranslateFn): WorkspaceRowStrings {
   const secPinned = t("secPinned");
   const moreActions = t("moreActions");
   const statusNeedsInput = t("statusNeedsInput");
+  const pin = t("pin");
+  const unpin = t("unpin");
+  const edit = t("edit");
+  const archive = t("archive");
+  const confirmArchive = t("confirmArchive");
   const openChatsSample = t("openChats", { count: 0 });
   const prev = ref.current;
   if (
@@ -605,6 +647,11 @@ function useStableWorkspaceStrings(t: TranslateFn): WorkspaceRowStrings {
     prev.secPinned === secPinned &&
     prev.moreActions === moreActions &&
     prev.statusNeedsInput === statusNeedsInput &&
+    prev.pin === pin &&
+    prev.unpin === unpin &&
+    prev.edit === edit &&
+    prev.archive === archive &&
+    prev.confirmArchive === confirmArchive &&
     prev.openChatsSample === openChatsSample
   ) {
     return prev;
@@ -614,6 +661,11 @@ function useStableWorkspaceStrings(t: TranslateFn): WorkspaceRowStrings {
     secPinned,
     moreActions,
     statusNeedsInput,
+    pin,
+    unpin,
+    edit,
+    archive,
+    confirmArchive,
     openChats,
     openChatsSample,
   };
@@ -634,8 +686,9 @@ interface AgentSubRowProps {
   tokens: SidebarThemeTokens;
   strings: AgentRowStrings;
   onCloseTab?: (ref: AgentRef) => void;
+  onTogglePin: (ref: AgentRef, currentlyPinned: boolean) => Promise<void>;
   onCheckRemoteArchive: (ref: AgentRef) => boolean;
-  onArchiveRemote: (ref: AgentRef) => Promise<boolean>;
+  onArchiveAgent: (ref: AgentRef) => Promise<boolean>;
   onConfirmChange?: (delta: 1 | -1) => void;
   onSelect: (ref: AgentRef) => void;
 }
@@ -650,8 +703,9 @@ const AgentSubRow = memo(function AgentSubRow({
   tokens,
   strings,
   onCloseTab,
+  onTogglePin,
   onCheckRemoteArchive,
-  onArchiveRemote,
+  onArchiveAgent,
   onConfirmChange,
   onSelect,
 }: AgentSubRowProps) {
@@ -670,18 +724,30 @@ const AgentSubRow = memo(function AgentSubRow({
 
   if (!agent) return null;
 
-  async function requestArchive(confirmed: boolean) {
+  const isPinned = Boolean(getAgentPinnedAt(agent));
+
+  async function requestArchive(confirmed: boolean, isExplicitLocalArchive: boolean) {
     if (busy) return;
     if (!confirmed) {
-      if (onCheckRemoteArchive(agentRef)) {
+      if (isExplicitLocalArchive || onCheckRemoteArchive(agentRef)) {
         setConfirm(true);
       }
       return;
     }
     setBusy(true);
     try {
-      const ok = await onArchiveRemote(agentRef);
+      const ok = await onArchiveAgent(agentRef);
       if (ok) setConfirm(false);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handlePinPress() {
+    if (busy) return;
+    setBusy(true);
+    try {
+      await onTogglePin(agentRef, isPinned);
     } finally {
       setBusy(false);
     }
@@ -703,7 +769,7 @@ const AgentSubRow = memo(function AgentSubRow({
     statusText = strings.statusAttention;
   }
 
-  const showClose = hovered || focused || compact || !IS_WEB;
+  const showActions = hovered || focused || compact || !IS_WEB;
   const metaText = statusText || rel;
 
   const webHoverProps = IS_WEB
@@ -719,6 +785,12 @@ const AgentSubRow = memo(function AgentSubRow({
   } else if (hovered) {
     agentRowBg = tokens.agentHoverBg;
   }
+
+  const secondaryActionStyle = compact || !IS_WEB
+    ? S.agentActionCompact
+    : showActions
+      ? S.agentActionDesktop
+      : S.agentActionHidden;
 
   return (
     <View
@@ -758,6 +830,9 @@ const AgentSubRow = memo(function AgentSubRow({
         >
           {title}
         </Text>
+        {isPinned && !showActions ? (
+          <Icon name="Pin" size={11} color={theme.colors.foregroundMuted} />
+        ) : null}
         {metaText ? (
           <Text
             numberOfLines={1}
@@ -773,19 +848,47 @@ const AgentSubRow = memo(function AgentSubRow({
       </Pressable>
       <Pressable
         accessibilityRole="button"
+        accessibilityLabel={isPinned ? strings.unpinChat : strings.pinChat}
+        disabled={busy}
+        onFocus={() => setFocused(true)}
+        onBlur={() => setFocused(false)}
+        style={secondaryActionStyle}
+        onPress={() => void handlePinPress()}
+      >
+        <Icon
+          name={isPinned ? "PinOff" : "Pin"}
+          size={12.5}
+          color={isPinned ? theme.colors.statusWarning : theme.colors.foregroundMuted}
+        />
+      </Pressable>
+      {onCloseTab ? (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={strings.archiveChat}
+          disabled={busy}
+          onFocus={() => setFocused(true)}
+          onBlur={() => setFocused(false)}
+          style={secondaryActionStyle}
+          onPress={() => void requestArchive(false, true)}
+        >
+          <Icon name="Archive" size={12.5} color={theme.colors.foregroundMuted} />
+        </Pressable>
+      ) : null}
+      <Pressable
+        accessibilityRole="button"
         accessibilityLabel={onCloseTab ? strings.closeChat : strings.archiveChat}
         disabled={busy}
         onFocus={() => setFocused(true)}
         onBlur={() => setFocused(false)}
         style={[
           compact ? S.agentCloseCompact : S.agentCloseDesktop,
-          { opacity: showClose ? 1 : 0 },
+          { opacity: showActions ? 1 : 0 },
         ]}
-        onPress={() => (onCloseTab ? onCloseTab(agentRef) : void requestArchive(false))}
+        onPress={() => (onCloseTab ? onCloseTab(agentRef) : void requestArchive(false, false))}
       >
         <Icon name="X" size={13} color={theme.colors.foregroundMuted} />
       </Pressable>
-      {confirm && !onCloseTab && (
+      {confirm && (
         <Modal
           open
           title={strings.archiveChat}
@@ -802,7 +905,7 @@ const AgentSubRow = memo(function AgentSubRow({
               <Pressable disabled={busy} onPress={() => setConfirm(false)}>
                 <Text style={{ color: theme.colors.foreground }}>{strings.cancel}</Text>
               </Pressable>
-              <Pressable disabled={busy} onPress={() => void requestArchive(true)}>
+              <Pressable disabled={busy} onPress={() => void requestArchive(true, Boolean(onCloseTab))}>
                 <Text style={{ color: theme.colors.statusDanger }}>{strings.archiveChat}</Text>
               </Pressable>
             </View>
@@ -835,6 +938,9 @@ interface WorkspaceRowProps {
   strings: WorkspaceRowStrings;
   onOpenWorkspace: (ref: WorkspaceRef) => void;
   onChats: (ref: WorkspaceRef, x: number, y: number) => void;
+  onTogglePin: (ws: PluginWorkspaceSnapshot) => void;
+  onEdit: (ws: PluginWorkspaceSnapshot) => void;
+  onArchive: (ws: PluginWorkspaceSnapshot) => void;
   onActions: (ws: PluginWorkspaceSnapshot) => void;
 }
 
@@ -855,6 +961,9 @@ const WorkspaceRow = memo(function WorkspaceRow({
   strings,
   onOpenWorkspace,
   onChats,
+  onTogglePin,
+  onEdit,
+  onArchive,
   onActions,
 }: WorkspaceRowProps) {
   const ws = useWorkspace(workspaceRef);
@@ -862,7 +971,15 @@ const WorkspaceRow = memo(function WorkspaceRow({
   const selected = useSelectionFlag(selectionStore, "selectedWorkspace", workspaceRef.key);
   const [hovered, setHovered] = useState(false);
   const [actionsFocused, setActionsFocused] = useState(false);
+  const [confirmingArchive, setConfirmingArchive] = useState(false);
+  const confirmTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const anchor = useRef<View>(null);
+
+  useEffect(() => {
+    return () => {
+      if (confirmTimerRef.current) clearTimeout(confirmTimerRef.current);
+    };
+  }, []);
 
   if (!ws) return null;
 
@@ -871,7 +988,9 @@ const WorkspaceRow = memo(function WorkspaceRow({
   const highlighted = selected || isActive;
   const dot = needsPermission ? colors.statusWarning : getWorkspaceIndicatorColor(ws.indicator, theme);
   const live = needsPermission || isLiveIndicator(ws.indicator);
-  const showActions = hovered || actionsFocused || (compact && highlighted) || !IS_WEB;
+  const desktopInlineActions = IS_WEB && !compact;
+  const showDesktopActions = desktopInlineActions && (hovered || actionsFocused || confirmingArchive);
+  const showCompactActions = !desktopInlineActions && (actionsFocused || (compact && highlighted) || !IS_WEB);
   const showCountPill = selected || hovered;
   const project = showProject ? ws.projectDisplayName : "";
   const [firstLabel] = ws.labels;
@@ -888,10 +1007,19 @@ const WorkspaceRow = memo(function WorkspaceRow({
     rowBg = tokens.wsHoverBg;
   }
 
-  let actionWidth = 0;
-  if (showActions) {
-    actionWidth = compact ? 28 : 22;
-  }
+  const handleArchivePress = () => {
+    if (!confirmingArchive) {
+      setConfirmingArchive(true);
+      if (confirmTimerRef.current) clearTimeout(confirmTimerRef.current);
+      confirmTimerRef.current = setTimeout(() => {
+        setConfirmingArchive(false);
+      }, 3500);
+      return;
+    }
+    if (confirmTimerRef.current) clearTimeout(confirmTimerRef.current);
+    setConfirmingArchive(false);
+    onArchive(ws);
+  };
 
   const openChats = () => {
     if (compact || !anchor.current?.measureInWindow) {
@@ -941,18 +1069,71 @@ const WorkspaceRow = memo(function WorkspaceRow({
           >
             {title}
           </Text>
-          {ws.pinnedAt && <Icon name="Pin" size={11} color={muted} />}
+          {ws.pinnedAt && !showDesktopActions && <Icon name="Pin" size={11} color={muted} />}
         </Pressable>
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={strings.moreActions}
-          onFocus={() => setActionsFocused(true)}
-          onBlur={() => setActionsFocused(false)}
-          onPress={() => onActions(ws)}
-          style={[S.wsActionBtn, minHStyle, { width: actionWidth, opacity: showActions ? 1 : 0 }]}
-        >
-          <Icon name="Ellipsis" size={14} color={muted} />
-        </Pressable>
+        {desktopInlineActions ? (
+          showDesktopActions ? (
+            <View style={[S.rowCenterGap2, S.shrink0]}>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={ws.pinnedAt ? strings.unpin : strings.pin}
+                onFocus={() => setActionsFocused(true)}
+                onBlur={() => setActionsFocused(false)}
+                onPress={() => onTogglePin(ws)}
+                style={[S.wsQuickBtn, minHStyle]}
+              >
+                <Icon
+                  name={ws.pinnedAt ? "PinOff" : "Pin"}
+                  size={12.5}
+                  color={ws.pinnedAt ? colors.statusWarning : muted}
+                />
+              </Pressable>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={strings.edit}
+                onFocus={() => setActionsFocused(true)}
+                onBlur={() => setActionsFocused(false)}
+                onPress={() => onEdit(ws)}
+                style={[S.wsQuickBtn, minHStyle]}
+              >
+                <Icon name="Pencil" size={12.5} color={muted} />
+              </Pressable>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={confirmingArchive ? strings.confirmArchive : strings.archive}
+                onFocus={() => setActionsFocused(true)}
+                onBlur={() => setActionsFocused(false)}
+                onPress={handleArchivePress}
+                style={[
+                  confirmingArchive ? S.wsQuickConfirmBtn : S.wsQuickBtn,
+                  minHStyle,
+                  confirmingArchive ? { backgroundColor: tokens.wsConfirmDangerBg } : null,
+                ]}
+              >
+                {confirmingArchive ? (
+                  <Text style={tokens.wsConfirmDangerText}>{strings.confirmArchive}</Text>
+                ) : (
+                  <Icon name="Archive" size={12.5} color={muted} />
+                )}
+              </Pressable>
+            </View>
+          ) : null
+        ) : (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={strings.moreActions}
+            onFocus={() => setActionsFocused(true)}
+            onBlur={() => setActionsFocused(false)}
+            onPress={() => onActions(ws)}
+            style={[
+              S.wsActionBtn,
+              minHStyle,
+              { width: showCompactActions ? (compact ? 28 : 22) : 0, opacity: showCompactActions ? 1 : 0 },
+            ]}
+          >
+            <Icon name="Ellipsis" size={14} color={muted} />
+          </Pressable>
+        )}
         {count > 0 && (
           <Pressable
             accessibilityRole="button"
@@ -1058,7 +1239,7 @@ const ChatPicker = memo(function ChatPicker({
   const toast = useToast();
   const { width, height } = useWindowDimensions();
   const [text, setText] = useState(target.search);
-  const [filter, setFilter] = useState<"all" | "0" | "1">("all");
+  const [filter, setFilter] = useState<"all" | "0" | "1" | "2">("all");
   const [searchFocused, setSearchFocused] = useState(false);
   const panelRef = useRef<View | null>(null);
   const confirmRef = useRef(0);
@@ -1107,17 +1288,39 @@ const ChatPicker = memo(function ChatPicker({
 
   const needle = text.trim().toLowerCase();
   const order = useMemo(() => new Map(agents.map((agent, index) => [agent.key, index])), [agents]);
+  const pinnedAgents = useAgents(
+    useMemo(
+      () => ({
+        hosts: [target.ref.hostId],
+        where: (a: PluginAgentSnapshot) => order.has(a.ref.key) && Boolean(getAgentPinnedAt(a)),
+      }),
+      [target.ref.hostId, order],
+    ),
+  );
+  const hasPinned = pinnedAgents.length > 0;
+  useEffect(() => {
+    if (filter === "2" && !hasPinned) setFilter("all");
+  }, [filter, hasPinned]);
+
   const sections = useAgents(
     useMemo(
       () => ({
         hosts: [target.ref.hostId],
         where: (a: PluginAgentSnapshot) =>
           order.has(a.ref.key) &&
-          (filter === "all" || String(agentPriority(a)) === filter) &&
+          (filter === "all" ||
+            (filter === "2" ? Boolean(getAgentPinnedAt(a)) : String(agentPriority(a)) === filter)) &&
           (!needle || getAgentDisplayTitle(a).toLowerCase().includes(needle)),
         groupBy: (a: PluginAgentSnapshot) => String(agentPriority(a)),
-        orderBy: (a: PluginAgentSnapshot, b: PluginAgentSnapshot) =>
-          order.get(a.ref.key)! - order.get(b.ref.key)!,
+        orderBy: (a: PluginAgentSnapshot, b: PluginAgentSnapshot) => {
+          const pinA = getAgentPinnedAt(a);
+          const pinB = getAgentPinnedAt(b);
+          if (pinA && pinB) {
+            const pinDiff = parseIsoMs(pinB) - parseIsoMs(pinA);
+            if (pinDiff !== 0) return pinDiff;
+          }
+          return order.get(a.ref.key)! - order.get(b.ref.key)!;
+        },
       }),
       [target.ref.hostId, order, needle, filter],
     ),
@@ -1139,11 +1342,11 @@ const ChatPicker = memo(function ChatPicker({
   const list = useMemo(() => {
     const rows: Array<
       | { key: string; offset: number; agent: AgentRef }
-      | { key: string; offset: number; section: "0" | "1" | "2"; count: number }
+      | { key: string; offset: number; section: "0" | "1" | "2" | "3"; count: number }
     > = [];
     let offset = 0;
     let count = 0;
-    for (const section of ["0", "1", "2"] as const) {
+    for (const section of ["0", "1", "2", "3"] as const) {
       const items = sections.find((group) => group.key === section)?.items;
       if (!items?.length) continue;
       rows.push({ key: `section:${section}`, section, count: items.length, offset });
@@ -1162,7 +1365,12 @@ const ChatPicker = memo(function ChatPicker({
   rowStringsRef.current = rowStrings;
 
   const sectionTitle = useMemo(
-    () => ({ "0": t("chatNeedsYou"), "1": t("statusRunning"), "2": t("chatRecent") }),
+    () => ({
+      "0": t("chatNeedsYou"),
+      "1": t("statusRunning"),
+      "2": t("chatPinned"),
+      "3": t("chatRecent"),
+    }),
     [t],
   );
 
@@ -1178,6 +1386,25 @@ const ChatPicker = memo(function ChatPicker({
       }
     };
   }, [chatLayout, toast]);
+
+  const handleTogglePinAgent = useCallback(
+    async (agentRef: AgentRef, currentlyPinned: boolean) => {
+      try {
+        await paseo.agents.ref(agentRef).setMetadata({
+          [AGENT_PINNED_META_KEY]: currentlyPinned ? null : new Date().toISOString(),
+        });
+        toast.show(
+          currentlyPinned
+            ? rowStringsRef.current.toastChatUnpinned
+            : rowStringsRef.current.toastChatPinned,
+          { variant: "success" },
+        );
+      } catch (err) {
+        toast.error(getErrorMessage(err));
+      }
+    },
+    [paseo, toast],
+  );
 
   const handleCheckRemoteArchive = useCallback(
     (agentRef: AgentRef): boolean => {
@@ -1197,10 +1424,11 @@ const ChatPicker = memo(function ChatPicker({
     [paseo, toast],
   );
 
-  const handleArchiveRemote = useCallback(
+  const handleArchiveAgent = useCallback(
     async (agentRef: AgentRef): Promise<boolean> => {
       try {
         await paseo.agents.ref(agentRef).archive();
+        toast.show(rowStringsRef.current.toastChatArchived, { variant: "info" });
         return true;
       } catch (err) {
         toast.error(getErrorMessage(err));
@@ -1233,9 +1461,12 @@ const ChatPicker = memo(function ChatPicker({
         }
         return (
           <View style={S.pickerSectionHeader}>
-            <Text accessibilityRole="header" style={{ fontSize: 11, fontWeight: "600", color: sectionColor }}>
-              {sectionTitle[item.section]} · {item.count}
-            </Text>
+            <View style={S.rowCenterGap4}>
+              {item.section === "2" ? <Icon name="Pin" size={10} color={muted} /> : null}
+              <Text accessibilityRole="header" style={{ fontSize: 11, fontWeight: "600", color: sectionColor }}>
+                {sectionTitle[item.section]} · {item.count}
+              </Text>
+            </View>
           </View>
         );
       }
@@ -1252,8 +1483,9 @@ const ChatPicker = memo(function ChatPicker({
           strings={rowStrings}
           onSelect={onSelect}
           onCloseTab={handleCloseTab}
+          onTogglePin={handleTogglePinAgent}
           onCheckRemoteArchive={handleCheckRemoteArchive}
-          onArchiveRemote={handleArchiveRemote}
+          onArchiveAgent={handleArchiveAgent}
           onConfirmChange={handleConfirmChange}
         />
       );
@@ -1272,8 +1504,9 @@ const ChatPicker = memo(function ChatPicker({
       rowStrings,
       onSelect,
       handleCloseTab,
+      handleTogglePinAgent,
       handleCheckRemoteArchive,
-      handleArchiveRemote,
+      handleArchiveAgent,
       handleConfirmChange,
     ],
   );
@@ -1353,7 +1586,7 @@ const ChatPicker = memo(function ChatPicker({
         ) : null}
       </View>
       <View style={[S.pickerTabs, { borderBottomColor: tokens.dividerColor }]}>
-        {(["all", "0", "1"] as const).map((id) => (
+        {(hasPinned ? (["all", "0", "1", "2"] as const) : (["all", "0", "1"] as const)).map((id) => (
           <Pressable
             key={id}
             accessibilityRole="button"
@@ -2985,6 +3218,9 @@ const SidebarListShell = memo(function SidebarListShell({
             spacerAfter={item.spacerAfter}
             strings={workspaceStrings}
             onOpenWorkspace={onOpenWorkspace}
+            onTogglePin={handleTogglePin}
+            onEdit={setEditingWs}
+            onArchive={handleArchive}
             onActions={setTouchMenuWs}
             onChats={handleOpenChats}
           />
@@ -3118,6 +3354,8 @@ const SidebarListShell = memo(function SidebarListShell({
       compact,
       workspaceStrings,
       onOpenWorkspace,
+      handleTogglePin,
+      handleArchive,
       handleOpenChats,
       bucketTitles,
       bulkArchiveLabel,

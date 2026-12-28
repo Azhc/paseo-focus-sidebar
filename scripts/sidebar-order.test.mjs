@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { compareWorkspaces, keepChatOrder } from '../client/model.ts';
+import { AGENT_PINNED_META_KEY, agentPriority, compareWorkspaces, getAgentPinnedAt, keepChatOrder } from '../client/model.ts';
 
 test('last prompt controls recency within a status group', () => {
   const first = { indicator: 'running', lastPromptAt: '2026-04-03', statusEnteredAt: '2026-04-03' };
@@ -25,4 +25,17 @@ test('additions, removals and same IDs across hosts keep the remaining order', (
   const next = keepChatOrder([d, b, a], [a, b, c], new Set());
   assert.deepEqual(next, [d, a, b]);
   assert.deepEqual(keepChatOrder([b, d, a], next, new Set([b.key])), [b, d, a]);
+});
+
+test('pinned chats prioritize between running and recent chats', () => {
+  const perm = { status: 'idle', attentionReason: 'permission', metadata: {} };
+  const run = { status: 'running', attentionReason: null, metadata: {} };
+  const pinned = { status: 'idle', attentionReason: null, metadata: { [AGENT_PINNED_META_KEY]: '2026-12-28T10:00:00Z' } };
+  const recent = { status: 'idle', attentionReason: null, metadata: {} };
+  assert.equal(getAgentPinnedAt(pinned), '2026-12-28T10:00:00Z');
+  assert.equal(getAgentPinnedAt(recent), null);
+  assert.equal(agentPriority(perm), 0);
+  assert.equal(agentPriority(run), 1);
+  assert.equal(agentPriority(pinned), 2);
+  assert.equal(agentPriority(recent), 3);
 });

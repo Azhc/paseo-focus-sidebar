@@ -202,10 +202,20 @@ export function getWorkspaceIndicatorColor(
   }
 }
 
+export const AGENT_PINNED_META_KEY = "focusSidebar.pinnedAt";
+
+export function getAgentPinnedAt(
+  agent: { readonly metadata?: Readonly<Record<string, unknown>> | null },
+): string | null {
+  const val = agent.metadata?.[AGENT_PINNED_META_KEY];
+  return typeof val === "string" && val.length > 0 ? val : null;
+}
+
 export function agentPriority(agent: PluginAgentSnapshot) {
   if (agent.attentionReason === "permission" || agent.status === "error" || agent.attentionReason === "error") return 0;
   if (agent.status === "running" || agent.status === "initializing") return 1;
-  return 2;
+  if (getAgentPinnedAt(agent)) return 2;
+  return 3;
 }
 
 // A read acknowledgement can update lastActivityAt without a new turn.
