@@ -14,14 +14,18 @@ A high-density, cross-host focus workspace sidebar plugin for [Paseo](https://pa
   - **By Project mode**: Groups all workspaces by project with native Paseo `ProjectIcon` headers, collapse toggles, and a per-project **`+`** button to launch a new workspace directly in that project.
 - **Quick `+` New Workspace Picker**:
   - Click **`+`** in the top bar to search across all connected hosts' projects and open Paseo's native New Workspace screen pre-selected to any project (`navigation.openProject`).
-- **Compact Two-Line Rows Matching Paseo's Native Contrast**:
-  - **Line 1**: Status indicator dot, single-line title, and relative time — hovering on desktop swaps to inline **Pin/Unpin**, **Rename & Labels**, and two-step safe **Archive** actions (with a touch action sheet on compact/mobile layouts).
-  - **Line 2**: Host badge (when multiple hosts are connected), project name, custom group labels, and an interactive **Agent dot-matrix pill**.
-- **Inline Agent Expansion**:
-  - Expand the badge to switch between open chats or use × to invoke Paseo's native tab close action. Only the host rendering the sidebar exposes tab layouts. When the layout is unavailable, recent chats remain searchable and can be opened. On other hosts, × asks for confirmation before archiving the conversation and its child agents. If the local layout is unavailable, × leaves the conversation unchanged.
-  - Preview three workspaces per project and three chats per workspace by default. Adjust each limit from 1 to 10 in settings.
+- **Compact Two-Line Virtualized Rows**:
+  - **Line 1**: Status indicator dot, single-line title, pin icon, row action menu (**Pin/Unpin**, **Rename & Labels**, and two-step safe **Archive**), and a chat count trigger (with a needs-input indicator when an agent requires permission).
+  - **Line 2**: Host name, project name, custom labels, and relative activity time, tuned for WCAG AA contrast across light, dark, and pure-black themes.
+- **Searchable Chat Picker & Stable Ordering**:
+  - Click a workspace's chat count to open a dedicated **Chat Picker** (floating popover on desktop, full-height overlay on compact/mobile) with live search, status tabs (**All** / **Needs you** / **Running**), and `FlatList` virtualization for 100+ conversations.
+  - Chat order remains stable across read acknowledgements and only promotes a chat when a new turn starts.
+  - On the rendering host, open chat tabs stay synced with Paseo and × invokes Paseo's native tab close action. On other hosts, recent chats are listed and × asks for confirmation before archiving the selected conversation and its child agents. If local layout data is unavailable, × leaves the conversation unchanged.
+  - Preview three workspaces per project by default (configurable from 1 to 10 in settings).
+- **High-Performance Rendering**:
+  - Per-row selection store (`useSyncExternalStore`), layered collection isolation, precompiled `StyleSheet` tokens, and `FlatList` virtualization keep workspace and chat switching responsive even with 60+ workspaces and 100+ conversations on mobile.
 - **Cross-Host & Label Filtering**:
-  - Instant search across title, project, host, branch, and labels, plus wrapping host filter pills (with live online indicators) and custom label filter pills.
+  - Instant search across workspace titles, projects, hosts, branches, labels, and conversations, plus a collapsible filter drawer for host pills (with live online indicators) and custom label pills.
 - **Customizable Typography & Display**:
   - Persisted settings available in **Settings → Focus Sidebar** and directly from the sidebar's quick sliders button:
     - Row spacing: `Compact` / `Comfortable` / `Spacious`
