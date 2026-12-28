@@ -15,12 +15,13 @@ A high-density, cross-host focus workspace sidebar plugin for [Paseo](https://pa
 - **Quick `+` New Workspace Picker**:
   - Click **`+`** in the top bar to search across all connected hosts' projects and open Paseo's native New Workspace screen pre-selected to any project (`navigation.openProject`).
 - **Compact Two-Line Virtualized Rows**:
-  - **Line 1**: Status indicator dot, single-line title, pin icon, row action menu (**Pin/Unpin**, **Rename & Labels**, and two-step safe **Archive**), and a chat count trigger (with a needs-input indicator when an agent requires permission).
+  - **Line 1**: Status indicator dot, single-line title, pin icon, desktop hover quick actions (**Pin/Unpin**, **Rename & Labels**, and two-step safe **Archive**; with a `…` / long-press action sheet on compact/mobile), and a chat count trigger (with a needs-input indicator when an agent requires permission).
   - **Line 2**: Host name, project name, custom labels, and relative activity time, tuned for WCAG AA contrast across light, dark, and pure-black themes.
-- **Searchable Chat Picker & Stable Ordering**:
-  - Click a workspace's chat count to open a dedicated **Chat Picker** (floating popover on desktop, full-height overlay on compact/mobile) with live search, status tabs (**All** / **Needs you** / **Running**), and `FlatList` virtualization for 100+ conversations.
+- **Searchable Chat Picker, Chat Pinning & Stable Ordering**:
+  - Click a workspace's chat count to open a dedicated **Chat Picker** (floating popover on desktop, full-height overlay on compact/mobile) with live search, status tabs (**All** / **Needs you** / **Running**, plus **Pinned** when pinned chats exist), and `FlatList` virtualization for 100+ conversations.
+  - Pin important conversations via `agent.metadata` into a dedicated **Pinned** group (synced across devices).
   - Chat order remains stable across read acknowledgements and only promotes a chat when a new turn starts.
-  - On the rendering host, open chat tabs stay synced with Paseo and × invokes Paseo's native tab close action. On other hosts, recent chats are listed and × asks for confirmation before archiving the selected conversation and its child agents. If local layout data is unavailable, × leaves the conversation unchanged.
+  - On the rendering host, open chat tabs stay synced with Paseo with both an explicit **Archive** button (with confirmation) and a **×** button that invokes Paseo's native tab close action. On other hosts, recent chats are listed and × asks for confirmation before archiving the selected conversation and its child agents. If local layout data is unavailable, × leaves the conversation unchanged.
   - Preview three workspaces per project by default (configurable from 1 to 10 in settings).
 - **High-Performance Rendering**:
   - Per-row selection store (`useSyncExternalStore`), layered collection isolation, precompiled `StyleSheet` tokens, and `FlatList` virtualization keep workspace and chat switching responsive even with 60+ workspaces and 100+ conversations on mobile.
