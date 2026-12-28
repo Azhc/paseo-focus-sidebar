@@ -21,6 +21,7 @@ import {
   type ViewStyle,
 } from "react-native";
 import {
+  getPaseoClient,
   useAgent,
   useAgents,
   useHosts,
@@ -42,6 +43,7 @@ import {
   Icon,
   Modal,
   ProjectIcon,
+  ProviderIcon,
   ScrollView,
   TextInput,
   useToast,
@@ -616,6 +618,7 @@ interface WorkspaceRowStrings {
   secPinned: string;
   moreActions: string;
   statusNeedsInput: string;
+  newChat: string;
   pin: string;
   unpin: string;
   edit: string;
@@ -634,6 +637,7 @@ function useStableWorkspaceStrings(t: TranslateFn): WorkspaceRowStrings {
   const secPinned = t("secPinned");
   const moreActions = t("moreActions");
   const statusNeedsInput = t("statusNeedsInput");
+  const newChat = t("newChat");
   const pin = t("pin");
   const unpin = t("unpin");
   const edit = t("edit");
@@ -647,6 +651,7 @@ function useStableWorkspaceStrings(t: TranslateFn): WorkspaceRowStrings {
     prev.secPinned === secPinned &&
     prev.moreActions === moreActions &&
     prev.statusNeedsInput === statusNeedsInput &&
+    prev.newChat === newChat &&
     prev.pin === pin &&
     prev.unpin === unpin &&
     prev.edit === edit &&
@@ -661,6 +666,7 @@ function useStableWorkspaceStrings(t: TranslateFn): WorkspaceRowStrings {
     secPinned,
     moreActions,
     statusNeedsInput,
+    newChat,
     pin,
     unpin,
     edit,
@@ -938,6 +944,7 @@ interface WorkspaceRowProps {
   strings: WorkspaceRowStrings;
   onOpenWorkspace: (ref: WorkspaceRef) => void;
   onChats: (ref: WorkspaceRef, x: number, y: number) => void;
+  onNewChat: (ws: PluginWorkspaceSnapshot) => void;
   onTogglePin: (ws: PluginWorkspaceSnapshot) => void;
   onEdit: (ws: PluginWorkspaceSnapshot) => void;
   onArchive: (ws: PluginWorkspaceSnapshot) => void;
@@ -961,6 +968,7 @@ const WorkspaceRow = memo(function WorkspaceRow({
   strings,
   onOpenWorkspace,
   onChats,
+  onNewChat,
   onTogglePin,
   onEdit,
   onArchive,
@@ -1074,6 +1082,16 @@ const WorkspaceRow = memo(function WorkspaceRow({
         {desktopInlineActions ? (
           showDesktopActions ? (
             <View style={[S.rowCenterGap2, S.shrink0]}>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={strings.newChat}
+                onFocus={() => setActionsFocused(true)}
+                onBlur={() => setActionsFocused(false)}
+                onPress={() => onNewChat(ws)}
+                style={[S.wsQuickBtn, minHStyle]}
+              >
+                <Icon name="Plus" size={13} color={muted} />
+              </Pressable>
               <Pressable
                 accessibilityRole="button"
                 accessibilityLabel={ws.pinnedAt ? strings.unpin : strings.pin}
@@ -1218,6 +1236,7 @@ const ChatPicker = memo(function ChatPicker({
   compact,
   onDismiss,
   onSelect,
+  onNewChat,
   theme,
 }: {
   target: ChatTarget;
@@ -1226,6 +1245,7 @@ const ChatPicker = memo(function ChatPicker({
   compact: boolean;
   onDismiss: () => void;
   onSelect: (ref: AgentRef) => void;
+  onNewChat: (ws: PluginWorkspaceSnapshot) => void;
   theme: PluginTheme;
 }) {
   const live = useSyncExternalStore(
@@ -1548,7 +1568,22 @@ const ChatPicker = memo(function ChatPicker({
             {[host, ws?.projectDisplayName, ws?.labels.join(", ")].filter(Boolean).join(" · ")}
           </Text>
         </View>
-        {!compact && <View style={{ width: 25 }} />}
+        {ws ? (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={t("newChat")}
+            onPress={() => onNewChat(ws)}
+            hitSlop={6}
+            style={[
+              S.iconBtn26,
+              { backgroundColor: tokens.newWsBg, marginRight: compact ? 0 : 28 },
+            ]}
+          >
+            <Icon name="Plus" size={14.5} color={colors.foreground} />
+          </Pressable>
+        ) : !compact ? (
+          <View style={{ width: 25 }} />
+        ) : null}
       </View>
       <View
         style={[
@@ -2728,6 +2763,500 @@ const BulkArchiveModal = memo(function BulkArchiveModal({
 });
 
 // ---------------------------------------------------------------------------
+// NewAgentModal: quickly spawn a new child agent inside a parent workspace.
+// Mounted only when open so zero provider queries run during normal sidebar use.
+// ---------------------------------------------------------------------------
+interface ProviderModelOption {
+  readonly id: string;
+  readonly label: string;
+  readonly isDefault?: boolean;
+}
+
+interface ProviderChoice {
+  readonly provider: string;
+  readonly label: string;
+  readonly models: readonly ProviderModelOption[];
+}
+
+function pickDefaultModelId(
+  models: readonly ProviderModelOption[],
+  preferredModelId?: string | null,
+): string {
+  if (preferredModelId && models.some((m) => m.id === preferredModelId)) {
+    return preferredModelId;
+  }
+  const def = models.find((m) => m.isDefault);
+  return def?.id ?? models[0]?.id ?? "";
+}
+
+const NewAgentModal = memo(function NewAgentModal({
+  workspace,
+  pickerDataStore,
+  workspaceLayout,
+  theme,
+  onCreated,
+  onClose,
+}: {
+  workspace: PluginWorkspaceSnapshot;
+  pickerDataStore: PickerDataStore;
+  workspaceLayout: (id: string) => PluginWorkspaceLayout;
+  theme: PluginTheme;
+  onCreated: (ref: AgentRef) => void;
+  onClose: () => void;
+}) {
+  const { t } = useTranslation(messages);
+  const paseo = usePaseo();
+  const toast = useToast();
+  const live = pickerDataStore.get();
+  const appearance = live?.appearance;
+  const hostLabel = live?.hostLabelById.get(workspace.hostId) ?? workspace.hostId;
+  const latestRef = live?.visibleByWorkspace.get(workspace.ref.key)?.[0];
+  const latestAgent = useAgent(latestRef ?? "");
+
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [providers, setProviders] = useState<readonly ProviderChoice[]>([]);
+  const [selectedProvider, setSelectedProvider] = useState("");
+  const [selectedModel, setSelectedModel] = useState("");
+  const [titleInput, setTitleInput] = useState("");
+  const [promptInput, setPromptInput] = useState("");
+  const [creating, setCreating] = useState(false);
+
+  const preferredRef = useRef<{ provider: string | null; model: string | null }>({
+    provider: null,
+    model: null,
+  });
+  if (latestAgent) {
+    const raw = latestAgent.provider || "";
+    const slash = raw.indexOf("/");
+    preferredRef.current = {
+      provider: slash > 0 ? raw.slice(0, slash) : raw || null,
+      model: latestAgent.model || (slash > 0 ? raw.slice(slash + 1) : null),
+    };
+  }
+
+  useEffect(() => {
+    let cancelled = false;
+    setLoading(true);
+    setLoadError(null);
+    (async () => {
+      try {
+        let hostClient = paseo;
+        if (typeof getPaseoClient === "function") {
+          try {
+            hostClient = getPaseoClient(workspace.hostId) as typeof paseo;
+          } catch {
+            hostClient = paseo;
+          }
+        }
+        const cwd = workspace.directory || undefined;
+        const snap = await hostClient.providers.snapshot(cwd ? { cwd } : undefined);
+        const rawEntries = snap.entries?.length
+          ? snap.entries
+          : (snap.compactSnapshot?.entries ?? []);
+
+        const choices: ProviderChoice[] = [];
+        for (const entry of rawEntries) {
+          if (entry.enabled === false || entry.status === "unavailable" || entry.status === "error") {
+            continue;
+          }
+          let rawModels = (entry.models ?? []).filter((m) => m.isSelectable !== false);
+          if (rawModels.length === 0 && entry.status === "ready") {
+            try {
+              const res = await hostClient.providers.listModels(entry.provider, cwd ? { cwd } : undefined);
+              rawModels = (res.models ?? []).filter((m) => m.isSelectable !== false);
+            } catch {
+              /* ignore model fallback errors */
+            }
+          }
+          if (rawModels.length === 0) continue;
+
+          let visibleModels = rawModels;
+          if (entry.shownModels?.length) {
+            const shown = new Set(entry.shownModels);
+            const filtered = rawModels.filter((m) => shown.has(m.id));
+            if (filtered.length > 0) visibleModels = filtered;
+          } else {
+            const nonLegacy = rawModels.filter((m) => !m.legacy);
+            if (nonLegacy.length > 0) visibleModels = nonLegacy;
+          }
+
+          choices.push({
+            provider: entry.provider,
+            label: entry.label || entry.provider,
+            models: visibleModels.map((m) => ({
+              id: m.id,
+              label: m.label || m.id,
+              isDefault: m.isDefault,
+            })),
+          });
+        }
+
+        if (cancelled) return;
+        setProviders(choices);
+        const pref = preferredRef.current;
+        const initialProvider =
+          (pref.provider && choices.find((c) => c.provider === pref.provider)) || choices[0];
+        if (initialProvider) {
+          setSelectedProvider(initialProvider.provider);
+          setSelectedModel(
+            pickDefaultModelId(
+              initialProvider.models,
+              initialProvider.provider === pref.provider ? pref.model : null,
+            ),
+          );
+        } else {
+          setSelectedProvider("");
+          setSelectedModel("");
+        }
+      } catch (err) {
+        if (!cancelled) setLoadError(getErrorMessage(err));
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [paseo, workspace.hostId, workspace.directory]);
+
+  const currentProvider = useMemo(
+    () => providers.find((p) => p.provider === selectedProvider) ?? providers[0] ?? null,
+    [providers, selectedProvider],
+  );
+
+  const handleSelectProvider = (choice: ProviderChoice) => {
+    setSelectedProvider(choice.provider);
+    setSelectedModel(pickDefaultModelId(choice.models));
+  };
+
+  const handleCreate = async () => {
+    if (creating || !currentProvider || !selectedModel) return;
+    setCreating(true);
+    try {
+      const cleanedTitle = titleInput.trim();
+      const cleanedPrompt = promptInput.trim();
+      const created = await paseo.workspaces.ref(workspace.ref).agents.create({
+        config: { provider: `${currentProvider.provider}/${selectedModel}` },
+        ...(cleanedTitle ? { title: cleanedTitle } : {}),
+        ...(cleanedPrompt ? { prompt: cleanedPrompt } : {}),
+      });
+      const agentRef: AgentRef = {
+        kind: "agent",
+        key: JSON.stringify([workspace.hostId, created.id]),
+        hostId: workspace.hostId,
+        id: created.id,
+      };
+      try {
+        if (paseo.agents.ref(created.id).address.serverId === workspace.hostId) {
+          workspaceLayout(workspace.id).open({
+            panelId: "paseo/agent",
+            params: { agentId: created.id },
+          });
+        }
+      } catch {
+        /* remote or unavailable layout */
+      }
+      toast.show(t("toastChatCreated"), { variant: "success" });
+      onCreated(agentRef);
+    } catch (err) {
+      toast.error(t("toastError", { error: getErrorMessage(err) }));
+    } finally {
+      setCreating(false);
+    }
+  };
+
+  const fontFamily = appearance?.fontFamily;
+  const canCreate = !loading && !creating && Boolean(currentProvider && selectedModel);
+
+  return (
+    <Modal
+      title={t("newChatModalTitle")}
+      open
+      onOpenChange={(open) => {
+        if (!open && !creating) onClose();
+      }}
+    >
+      <Modal.Content>
+        <View style={{ gap: 13 }}>
+          <Text
+            numberOfLines={1}
+            style={{
+              fontSize: 12,
+              fontFamily,
+              color: theme.colors.foregroundMuted,
+            }}
+          >
+            {[getWorkspaceDisplayTitle(workspace), hostLabel, workspace.projectDisplayName]
+              .filter(Boolean)
+              .join(" · ")}
+          </Text>
+
+          {loading ? (
+            <View style={{ paddingVertical: 14, alignItems: "center" }}>
+              <Text style={{ fontSize: 12.5, fontFamily, color: theme.colors.foregroundMuted }}>
+                {t("newChatLoadingProviders")}
+              </Text>
+            </View>
+          ) : loadError ? (
+            <Text style={{ fontSize: 12.5, fontFamily, color: theme.colors.statusDanger }}>
+              {loadError}
+            </Text>
+          ) : providers.length === 0 ? (
+            <Text style={{ fontSize: 12.5, fontFamily, color: theme.colors.foregroundMuted }}>
+              {t("newChatNoProviders")}
+            </Text>
+          ) : (
+            <>
+              <View style={{ gap: 6 }}>
+                <Text
+                  style={{
+                    fontSize: 12,
+                    fontWeight: "500",
+                    fontFamily,
+                    color: theme.colors.foreground,
+                    opacity: 0.85,
+                  }}
+                >
+                  {t("newChatProviderLabel")}
+                </Text>
+                <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
+                  {providers.map((choice) => {
+                    const active = choice.provider === currentProvider?.provider;
+                    return (
+                      <Pressable
+                        key={choice.provider}
+                        accessibilityRole="button"
+                        accessibilityState={{ selected: active }}
+                        onPress={() => handleSelectProvider(choice)}
+                        style={{
+                          flexDirection: "row",
+                          alignItems: "center",
+                          gap: 6,
+                          paddingHorizontal: 10,
+                          paddingVertical: 6,
+                          borderRadius: 8,
+                          borderWidth: 1,
+                          borderColor: active ? theme.colors.foregroundMuted : theme.colors.border,
+                          backgroundColor: active
+                            ? withAlpha(theme.colors.foreground, 0.1, theme.colors.surface2)
+                            : theme.colors.surface1,
+                        }}
+                      >
+                        {typeof ProviderIcon === "function" ? (
+                          <ProviderIcon
+                            provider={choice.provider}
+                            hostId={workspace.hostId}
+                            size={14}
+                          />
+                        ) : (
+                          <Icon name="Bot" size={14} color={theme.colors.foregroundMuted} />
+                        )}
+                        <Text
+                          style={{
+                            fontSize: 12.5,
+                            fontWeight: active ? "600" : "400",
+                            fontFamily,
+                            color: active ? theme.colors.foreground : theme.colors.foregroundMuted,
+                          }}
+                        >
+                          {choice.label}
+                        </Text>
+                      </Pressable>
+                    );
+                  })}
+                </View>
+              </View>
+
+              {currentProvider ? (
+                <View style={{ gap: 6 }}>
+                  <Text
+                    style={{
+                      fontSize: 12,
+                      fontWeight: "500",
+                      fontFamily,
+                      color: theme.colors.foreground,
+                      opacity: 0.85,
+                    }}
+                  >
+                    {t("newChatModelLabel")}
+                  </Text>
+                  <ScrollView
+                    nestedScrollEnabled
+                    style={{ maxHeight: 132 }}
+                    showsVerticalScrollIndicator={false}
+                  >
+                    <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
+                      {currentProvider.models.map((m) => {
+                        const active = m.id === selectedModel;
+                        return (
+                          <Pressable
+                            key={m.id}
+                            accessibilityRole="button"
+                            accessibilityState={{ selected: active }}
+                            onPress={() => setSelectedModel(m.id)}
+                            style={{
+                              paddingHorizontal: 9,
+                              paddingVertical: 5,
+                              borderRadius: 7,
+                              borderWidth: 1,
+                              borderColor: active
+                                ? theme.colors.foregroundMuted
+                                : theme.colors.border,
+                              backgroundColor: active
+                                ? withAlpha(theme.colors.foreground, 0.1, theme.colors.surface2)
+                                : "transparent",
+                            }}
+                          >
+                            <Text
+                              style={{
+                                fontSize: 12,
+                                fontWeight: active ? "600" : "400",
+                                fontFamily,
+                                color: active
+                                  ? theme.colors.foreground
+                                  : theme.colors.foregroundMuted,
+                              }}
+                            >
+                              {m.label}
+                            </Text>
+                          </Pressable>
+                        );
+                      })}
+                    </View>
+                  </ScrollView>
+                </View>
+              ) : null}
+
+              <View style={{ gap: 6 }}>
+                <Text
+                  style={{
+                    fontSize: 12,
+                    fontWeight: "500",
+                    fontFamily,
+                    color: theme.colors.foreground,
+                    opacity: 0.85,
+                  }}
+                >
+                  {t("newChatTitleLabel")}
+                </Text>
+                <TextInput
+                  value={titleInput}
+                  onChangeText={setTitleInput}
+                  placeholder={t("newChatTitlePlaceholder")}
+                  placeholderTextColor={theme.colors.foregroundMuted}
+                  style={{
+                    height: 35,
+                    borderRadius: 8,
+                    borderWidth: 1,
+                    borderColor: theme.colors.border,
+                    paddingHorizontal: 10,
+                    fontSize: 12.5,
+                    fontFamily,
+                    color: theme.colors.foreground,
+                    backgroundColor: theme.colors.surface1,
+                    ...WEB_INPUT_RESET,
+                  }}
+                />
+              </View>
+
+              <View style={{ gap: 6 }}>
+                <Text
+                  style={{
+                    fontSize: 12,
+                    fontWeight: "500",
+                    fontFamily,
+                    color: theme.colors.foreground,
+                    opacity: 0.85,
+                  }}
+                >
+                  {t("newChatPromptLabel")}
+                </Text>
+                <TextInput
+                  value={promptInput}
+                  onChangeText={setPromptInput}
+                  onSubmitEditing={() => {
+                    if (canCreate) void handleCreate();
+                  }}
+                  multiline
+                  placeholder={t("newChatPromptPlaceholder")}
+                  placeholderTextColor={theme.colors.foregroundMuted}
+                  style={{
+                    minHeight: 62,
+                    maxHeight: 120,
+                    borderRadius: 8,
+                    borderWidth: 1,
+                    borderColor: theme.colors.border,
+                    paddingHorizontal: 10,
+                    paddingVertical: 8,
+                    fontSize: 12.5,
+                    fontFamily,
+                    color: theme.colors.foreground,
+                    backgroundColor: theme.colors.surface1,
+                    textAlignVertical: "top",
+                    ...WEB_INPUT_RESET,
+                  }}
+                />
+              </View>
+            </>
+          )}
+
+          <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: 8, marginTop: 2 }}>
+            <Pressable
+              disabled={creating}
+              onPress={onClose}
+              style={{
+                paddingHorizontal: 14,
+                paddingVertical: 8,
+                borderRadius: 8,
+                borderWidth: 1,
+                borderColor: theme.colors.border,
+                opacity: creating ? 0.5 : 1,
+              }}
+            >
+              <Text
+                style={{
+                  fontSize: 12.5,
+                  fontFamily,
+                  color: theme.colors.foregroundMuted,
+                }}
+              >
+                {t("cancel")}
+              </Text>
+            </Pressable>
+
+            <Pressable
+              disabled={!canCreate}
+              onPress={() => {
+                void handleCreate();
+              }}
+              style={{
+                paddingHorizontal: 16,
+                paddingVertical: 8,
+                borderRadius: 8,
+                backgroundColor: theme.colors.accent,
+                opacity: canCreate ? 1 : 0.5,
+              }}
+            >
+              <Text
+                style={{
+                  fontSize: 12.5,
+                  fontWeight: "600",
+                  fontFamily,
+                  color: theme.colors.accentForeground,
+                }}
+              >
+                {creating ? t("newChatCreating") : t("newChatCreate")}
+              </Text>
+            </Pressable>
+          </View>
+        </View>
+      </Modal.Content>
+    </Modal>
+  );
+});
+
+// ---------------------------------------------------------------------------
 // Main list row union + MemoizedMainList
 // ---------------------------------------------------------------------------
 type MainListRow =
@@ -2832,6 +3361,7 @@ interface SidebarListShellProps {
   onOpenWorkspace: (ref: WorkspaceRef) => void;
   onOpenProject: (ref: ProjectRef) => void;
   onOpenPicker: (target: ChatTarget) => void;
+  onNewChat: (ws: PluginWorkspaceSnapshot) => void;
   onSelectDefault: () => void;
 }
 
@@ -2857,6 +3387,7 @@ const SidebarListShell = memo(function SidebarListShell({
   onOpenWorkspace,
   onOpenProject,
   onOpenPicker,
+  onNewChat,
   onSelectDefault,
 }: SidebarListShellProps) {
   const { t } = useTranslation(messages);
@@ -3218,6 +3749,7 @@ const SidebarListShell = memo(function SidebarListShell({
             spacerAfter={item.spacerAfter}
             strings={workspaceStrings}
             onOpenWorkspace={onOpenWorkspace}
+            onNewChat={onNewChat}
             onTogglePin={handleTogglePin}
             onEdit={setEditingWs}
             onArchive={handleArchive}
@@ -3354,6 +3886,7 @@ const SidebarListShell = memo(function SidebarListShell({
       compact,
       workspaceStrings,
       onOpenWorkspace,
+      onNewChat,
       handleTogglePin,
       handleArchive,
       handleOpenChats,
@@ -3659,6 +4192,34 @@ const SidebarListShell = memo(function SidebarListShell({
                 onPress={() => {
                   const wsTarget = touchMenuWs;
                   setTouchMenuWs(null);
+                  onNewChat(wsTarget);
+                }}
+                style={{
+                  flexDirection: "row",
+                  alignItems: "center",
+                  gap: 10,
+                  padding: 12,
+                  borderRadius: 8,
+                  backgroundColor: theme.colors.surface1,
+                }}
+              >
+                <Icon name="Plus" size={15} color={theme.colors.foreground} />
+                <Text
+                  style={{
+                    fontSize: 13.5,
+                    fontWeight: "500",
+                    fontFamily: appearance.fontFamily,
+                    color: theme.colors.foreground,
+                  }}
+                >
+                  {t("newChat")}
+                </Text>
+              </Pressable>
+
+              <Pressable
+                onPress={() => {
+                  const wsTarget = touchMenuWs;
+                  setTouchMenuWs(null);
                   void handleTogglePin(wsTarget);
                 }}
                 style={{
@@ -3809,6 +4370,7 @@ interface SidebarDataShellProps {
   onOpenWorkspace: (ref: WorkspaceRef) => void;
   onOpenProject: (ref: ProjectRef) => void;
   onOpenPicker: (target: ChatTarget) => void;
+  onNewChat: (ws: PluginWorkspaceSnapshot) => void;
   onSelectDefault: () => void;
 }
 
@@ -3822,6 +4384,7 @@ const SidebarDataShell = memo(function SidebarDataShell({
   onOpenWorkspace,
   onOpenProject,
   onOpenPicker,
+  onNewChat,
   onSelectDefault,
 }: SidebarDataShellProps) {
   const paseo = usePaseo();
@@ -4042,6 +4605,7 @@ const SidebarDataShell = memo(function SidebarDataShell({
       onOpenWorkspace={onOpenWorkspace}
       onOpenProject={onOpenProject}
       onOpenPicker={onOpenPicker}
+      onNewChat={onNewChat}
       onSelectDefault={onSelectDefault}
     />
   );
@@ -4120,6 +4684,7 @@ export function FocusSidebarView({
   const stableOnSelectDefault = useCallback(() => onSelectDefaultRef.current(), []);
 
   const [pickerTarget, setPickerTarget] = useState<ChatTarget | null>(null);
+  const [newAgentWorkspace, setNewAgentWorkspace] = useState<PluginWorkspaceSnapshot | null>(null);
 
   const selectionStoreRef = useRef<SelectionStore | null>(null);
   if (!selectionStoreRef.current) {
@@ -4156,6 +4721,16 @@ export function FocusSidebarView({
   }, [selectionStore, selectedWorkspaceKey]);
 
   const handleDismissPicker = useCallback(() => setPickerTarget(null), []);
+  const handleOpenNewChat = useCallback((ws: PluginWorkspaceSnapshot) => {
+    setPickerTarget(null);
+    setNewAgentWorkspace(ws);
+  }, []);
+  const handleCloseNewChat = useCallback(() => setNewAgentWorkspace(null), []);
+  const handleAgentCreated = useCallback((ref: AgentRef) => {
+    setNewAgentWorkspace(null);
+    setPickerTarget(null);
+    navigationRef.current.openAgent(ref);
+  }, []);
   const handleSelectChat = useCallback((ref: AgentRef) => {
     navigationRef.current.openAgent(ref);
     if (compactRef.current) {
@@ -4183,6 +4758,7 @@ export function FocusSidebarView({
           onOpenWorkspace={handleOpenWorkspace}
           onOpenProject={handleOpenProject}
           onOpenPicker={setPickerTarget}
+          onNewChat={handleOpenNewChat}
           onSelectDefault={stableOnSelectDefault}
         />
       </View>
@@ -4195,7 +4771,18 @@ export function FocusSidebarView({
           compact={compact}
           onDismiss={handleDismissPicker}
           onSelect={handleSelectChat}
+          onNewChat={handleOpenNewChat}
           theme={stableTheme}
+        />
+      ) : null}
+      {newAgentWorkspace ? (
+        <NewAgentModal
+          workspace={newAgentWorkspace}
+          pickerDataStore={pickerDataStore}
+          workspaceLayout={stableWorkspaceLayout}
+          theme={stableTheme}
+          onCreated={handleAgentCreated}
+          onClose={handleCloseNewChat}
         />
       ) : null}
       <ActiveTreeFollower active={active} treeBridgeRef={treeBridgeRef} />
