@@ -72,11 +72,7 @@ export function getWorkspaceActivityMs(
       parseIsoMs(ws.createdAt)
     );
   }
-  const promptMs = parseIsoMs(ws.lastPromptAt);
-  if (isLiveIndicator(ws.indicator)) {
-    return Math.max(promptMs, parseIsoMs(ws.statusEnteredAt), parseIsoMs(ws.createdAt));
-  }
-  return promptMs || parseIsoMs(ws.createdAt) || parseIsoMs(ws.statusEnteredAt);
+  return parseIsoMs(ws.lastPromptAt) || parseIsoMs(ws.createdAt) || parseIsoMs(ws.statusEnteredAt);
 }
 
 export function getStartOfLocalDayMs(nowMs: number): number {
@@ -135,7 +131,7 @@ export function compareWorkspaces(
   const timeDiff = getWorkspaceActivityMs(b, basis) - getWorkspaceActivityMs(a, basis);
   if (timeDiff !== 0) return timeDiff;
 
-  return (a.title || a.name).localeCompare(b.title || b.name);
+  return (a.title || a.name).localeCompare(b.title || b.name) || a.ref.key.localeCompare(b.ref.key);
 }
 
 export function matchesWorkspaceQuery(
@@ -187,6 +183,7 @@ export function getWorkspaceIndicatorColor(
     case "needs_input":
       return theme.colors.statusWarning;
     case "running":
+      return theme.colors.statusSuccess;
     case "waiting":
       return theme.colors.accent;
     case "attention":
@@ -203,10 +200,28 @@ export function agentPriority(agent: PluginAgentSnapshot) {
   return 2;
 }
 
-export function previewRows<T extends { key: string }>(items: readonly T[], limit: number, full: boolean, active?: string | null) {
-  const index = active ? items.findIndex((item) => item.key === active) : -1;
-  const ordered = index > 0 ? [items[index]!, ...items.slice(0, index), ...items.slice(index + 1)] : items;
-  return full ? ordered : ordered.slice(0, limit);
+// A read acknowledgement can update lastActivityAt without a new turn.
+export function keepChatOrder<T extends { key: string }>(
+  recent: readonly T[], previous: readonly T[] | undefined, started: ReadonlySet<string>,
+): readonly T[] {
+  if (!previous?.length) return recent;
+  const remaining = new Map(recent.map((ref) => [ref.key, ref]));
+  const resumed: T[] = [];
+  const retained: T[] = [];
+  for (const ref of previous) {
+    const current = remaining.get(ref.key);
+    if (!current) continue;
+    if (!started.has(ref.key)) retained.push(current);
+    remaining.delete(ref.key);
+  }
+  let index = 0;
+  const rest: T[] = [];
+  for (const ref of recent) {
+    if (remaining.has(ref.key)) rest.push(ref);
+    else if (started.has(ref.key)) resumed.push(ref);
+    else rest.push(retained[index++]);
+  }
+  return resumed.length ? [...resumed, ...rest] : rest;
 }
 
 export function getAgentDotColor(
@@ -220,7 +235,7 @@ export function getAgentDotColor(
     return theme.colors.statusWarning;
   }
   if (agent.status === "running" || agent.status === "initializing") {
-    return theme.colors.accent;
+    return theme.colors.statusSuccess;
   }
   if (agent.requiresAttention && agent.attentionReason === "finished") {
     return theme.colors.statusSuccess;

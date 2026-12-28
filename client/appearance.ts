@@ -21,6 +21,7 @@ export interface ResolvedAppearance {
   readonly titleOpacity: number;
   readonly titleActiveOpacity: number;
   readonly metaOpacity: number;
+  readonly detailOpacity: number;
   readonly sectionOpacity: number;
   readonly labelStyle: AppearanceSettings["labelStyle"];
 }
@@ -123,8 +124,13 @@ export function resolveAppearance(
             sectionOpacity: 0.75,
           };
 
+  // Near-white text needs less opacity on dark sidebars. Keep more contrast on light and low-contrast themes.
+  const foreground = /^#([\da-f]{2})([\da-f]{2})([\da-f]{2})$/i.exec(theme.colors.foreground);
+  const brightText = foreground?.slice(1).every((channel) => parseInt(channel, 16) >= 224);
+
   return {
     fontFamily: resolveFontFamily(settings),
+    detailOpacity: brightText ? 0.54 : 0.65,
     titleFontSize,
     titleLineHeight: Math.round(titleFontSize * 1.38),
     metaFontSize,

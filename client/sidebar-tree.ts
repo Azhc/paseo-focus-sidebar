@@ -23,7 +23,7 @@ export function useSidebarTree(active: PluginSidebarViewProps["active"], options
   const project = selected?.project;
   const bucket = selected?.bucket;
   const current = JSON.stringify([workspace, active.agent?.key]);
-  const { singleProject, singleWorkspace, rememberTree, followActive } = options;
+  const { singleProject, rememberTree, followActive } = options;
 
   // Follow navigation once. Explicitly folding the current row must still work.
   useEffect(() => {
@@ -34,9 +34,8 @@ export function useSidebarTree(active: PluginSidebarViewProps["active"], options
       ...tree, current,
       collapsedBuckets: followActive ? tree.collapsedBuckets.filter((key) => key !== bucket) : tree.collapsedBuckets,
       projects: followActive || !tree.current ? open(tree.projects, project, singleProject) : tree.projects,
-      workspaces: followActive && active.agent ? open(tree.workspaces, workspace, singleWorkspace) : tree.workspaces,
     });
-  }, [ready, workspace, project, bucket, current, tree, followActive, active.agent, singleProject, singleWorkspace]);
+  }, [ready, workspace, project, bucket, current, tree, followActive, singleProject]);
 
   useEffect(() => {
     if (!ready || saved.saving || saved.saveError) return;
@@ -49,11 +48,10 @@ export function useSidebarTree(active: PluginSidebarViewProps["active"], options
   return {
     ...tree,
     toggleProject: (key: string) => setLocal({ ...tree, projects: toggle(tree.projects, key, singleProject) }),
-    toggleWorkspace: (key: string) => setLocal({ ...tree, workspaces: toggle(tree.workspaces, key, singleWorkspace) }),
     toggleFull: (key: string) => setLocal({ ...tree, full: toggle(tree.full, key) }),
     toggleBucket: (key: string) => setLocal({ ...tree, collapsedBuckets: toggle(tree.collapsedBuckets, key) }),
     collapse: (time: boolean) => setLocal({
-      ...tree, current, workspaces: [], full: [],
+      ...tree, current, full: [],
       projects: time ? tree.projects : [],
       collapsedBuckets: time ? [...BUCKET_ORDER] : tree.collapsedBuckets,
     }),

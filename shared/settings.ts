@@ -24,9 +24,7 @@ export type SidebarGroupMode = (typeof GROUP_MODE_VALUES)[number];
 
 export const appearanceSettingsSchema = z.object({
   projectLimit: z.string().regex(/^(10|[1-9])$/).catch("3").default("3"),
-  agentLimit: z.string().regex(/^(10|[1-9])$/).catch("3").default("3"),
   singleProject: z.boolean().default(true),
-  singleWorkspace: z.boolean().default(true),
   followActive: z.boolean().default(true),
   rememberTree: z.boolean().default(true),
   density: z.enum(DENSITY_VALUES).catch("comfortable").default("comfortable"),
@@ -43,9 +41,7 @@ export type AppearanceSettings = z.infer<typeof appearanceSettingsSchema>;
 
 export const DEFAULT_APPEARANCE_SETTINGS: AppearanceSettings = {
   projectLimit: "3",
-  agentLimit: "3",
   singleProject: true,
-  singleWorkspace: true,
   followActive: true,
   rememberTree: true,
   density: "comfortable",
@@ -65,7 +61,6 @@ export const treeSettings = defineSettings({
   schema: z.object({
     collapsedBuckets: z.array(z.string()).default(["older"]),
     projects: z.array(z.string()).default([]),
-    workspaces: z.array(z.string()).default([]),
     full: z.array(z.string()).default([]),
     current: z.string().default(""),
   }),

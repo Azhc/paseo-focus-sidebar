@@ -82,12 +82,10 @@ export function AppearanceSettingsControls({
     <View style={{ gap: 12 }}>
       <SettingsSection title={t("treeDisplay")}>
         <SettingsCard>
-          {(["projectLimit", "agentLimit"] as const).map((key) => (
-            <SettingsSelect key={key} label={t(key)} value={values[key]} disabled={disabled}
-              options={Array.from({ length: 10 }, (_, i) => ({ label: String(i + 1), value: String(i + 1) }))}
-              onValueChange={(value) => void updateField(key, value)} />
-          ))}
-          {(["singleProject", "singleWorkspace", "followActive", "rememberTree"] as const).map((key) => (
+          <SettingsSelect label={t("projectLimit")} value={values.projectLimit} disabled={disabled}
+            options={Array.from({ length: 10 }, (_, i) => ({ label: String(i + 1), value: String(i + 1) }))}
+            onValueChange={(value) => void updateField("projectLimit", value)} />
+          {(["singleProject", "followActive", "rememberTree"] as const).map((key) => (
             <SettingsSwitch key={key} label={t(key)} value={values[key]} disabled={disabled}
               onValueChange={(value) => void updateField(key, value)} />
           ))}

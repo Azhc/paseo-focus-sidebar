@@ -1,5 +1,5 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Platform, Pressable, Text, View, type ViewStyle } from "react-native";
+import { Modal as Overlay, Platform, Pressable, Text, View, useWindowDimensions, type ViewStyle } from "react-native";
 import {
   useAgent,
   useAgents,
@@ -18,6 +18,7 @@ import {
 } from "@getpaseo/plugin/client";
 import type { PluginAgentSnapshot, PluginTheme, PluginWorkspaceSnapshot } from "@getpaseo/plugin";
 import {
+  FlatList,
   Icon,
   Modal,
   ProjectIcon,
@@ -31,7 +32,7 @@ import { resolveAppearance, type ResolvedAppearance } from "./appearance";
 import { messages } from "./i18n";
 import {
   agentPriority,
-  previewRows,
+  keepChatOrder,
   BUCKET_ORDER,
   classifyWorkspaceBucket,
   compareWorkspaces,
@@ -68,35 +69,6 @@ function getErrorMessage(err: unknown): string {
   return String(err);
 }
 
-const AgentDot = memo(function AgentDot({
-  agentRef,
-  theme,
-}: {
-  agentRef: AgentRef;
-  theme: PluginTheme;
-}) {
-  const agent = useAgent(agentRef);
-  const color = agent ? getAgentDotColor(agent, theme) : theme.colors.foregroundMuted;
-  const isMuted =
-    !agent ||
-    (agent.status !== "running" &&
-      agent.status !== "initializing" &&
-      agent.status !== "error" &&
-      !agent.requiresAttention);
-
-  return (
-    <View
-      style={{
-        width: 5,
-        height: 5,
-        borderRadius: 99,
-        backgroundColor: color,
-        opacity: isMuted ? 0.35 : 0.9,
-      }}
-    />
-  );
-});
-
 function agentTabs(layout: PluginWorkspaceLayout) {
   const { panes, tabs } = layout.get();
   if (!panes.length && !tabs.length) return null;
@@ -111,6 +83,8 @@ function agentTabs(layout: PluginWorkspaceLayout) {
 
 
 interface AgentSubRowProps {
+  rowHeight: number;
+  compact: boolean;
   agentRef: AgentRef;
   isActive: boolean;
   nowMs: number;
@@ -121,6 +95,8 @@ interface AgentSubRowProps {
 }
 
 const AgentSubRow = memo(function AgentSubRow({
+  compact,
+  rowHeight,
   agentRef,
   isActive,
   nowMs,
@@ -135,6 +111,7 @@ const AgentSubRow = memo(function AgentSubRow({
   const paseo = usePaseo();
   const toast = useToast();
   const hosts = useHosts();
+  const [focused, setFocused] = useState(false);
   const [confirm, setConfirm] = useState(false);
   const [busy, setBusy] = useState(false);
 
@@ -179,7 +156,8 @@ const AgentSubRow = memo(function AgentSubRow({
     statusText = t("statusAttention");
   }
 
-  const metaText = statusText ? (rel ? `${statusText} · ${rel}` : statusText) : rel;
+  const showClose = hovered || focused || compact || !IS_WEB;
+  const metaText = statusText || rel;
   const activeBg = withAlpha(theme.colors.foreground, 0.08, theme.colors.surface2);
   const hoverBg = withAlpha(theme.colors.foreground, 0.045, theme.colors.surface1);
 
@@ -191,23 +169,20 @@ const AgentSubRow = memo(function AgentSubRow({
     : {};
 
   return (
-    <View style={{ flexDirection: "row", alignItems: "center", paddingRight: 6 }}>
-    <Pressable
+    <View {...webHoverProps} style={{ flexDirection: "row", alignItems: "center", height: rowHeight, marginHorizontal: 7, borderRadius: 7,
+      backgroundColor: isActive ? activeBg : hovered ? hoverBg : "transparent" }}>
+    <Pressable accessibilityRole="button" accessibilityLabel={title} accessibilityState={{ selected: isActive }}
       onPress={() => onSelect(agentRef)}
       style={{
         flexDirection: "row",
         alignItems: "center",
         flex: 1,
         minWidth: 0,
-        height: appearance.subRowHeight,
-        paddingLeft: 24,
-        paddingRight: 4,
-        gap: 7,
-        backgroundColor: isActive ? activeBg : hovered ? hoverBg : "transparent",
-        borderRadius: 6,
-        marginHorizontal: appearance.rowMarginHorizontal + 2,
+        height: rowHeight,
+        paddingLeft: 10,
+        paddingRight: 5,
+        gap: 9,
       }}
-      {...webHoverProps}
     >
       <View
         style={{
@@ -223,10 +198,10 @@ const AgentSubRow = memo(function AgentSubRow({
         numberOfLines={1}
         style={{
           flex: 1,
-          fontSize: appearance.subFontSize,
+          fontSize: appearance.titleFontSize,
           fontFamily: appearance.fontFamily,
-          color: isActive ? theme.colors.foreground : theme.colors.foregroundMuted,
-          opacity: isActive ? appearance.titleActiveOpacity : appearance.metaOpacity,
+          color: theme.colors.foreground,
+          opacity: isActive ? appearance.titleActiveOpacity : appearance.titleOpacity,
           fontWeight: isActive ? "500" : "400",
         }}
       >
@@ -238,11 +213,8 @@ const AgentSubRow = memo(function AgentSubRow({
           style={{
             fontSize: appearance.metaFontSize - 0.5,
             fontFamily: appearance.fontFamily,
-            color:
-              statusText && agent.status !== "idle"
-                ? dotColor
-                : theme.colors.foregroundMuted,
-            opacity: statusText ? 0.9 : appearance.metaOpacity,
+            color: statusText ? dotColor : theme.colors.foreground,
+            opacity: statusText ? 0.9 : appearance.detailOpacity,
             flexShrink: 0,
           }}
         >
@@ -251,7 +223,8 @@ const AgentSubRow = memo(function AgentSubRow({
       ) : null}
     </Pressable>
     <Pressable accessibilityRole="button" accessibilityLabel={onCloseTab ? t("closeChat") : t("archiveChat")}
-      disabled={busy} hitSlop={4} style={{ padding: 4 }}
+      disabled={busy} onFocus={() => setFocused(true)} onBlur={() => setFocused(false)}
+      style={{ padding: compact ? 13 : 8, opacity: showClose ? 1 : 0 }}
       onPress={() => onCloseTab ? onCloseTab(agentRef) : requestArchive(false)}>
       <Icon name="X" size={13} color={theme.colors.foregroundMuted} />
     </Pressable>
@@ -277,459 +250,232 @@ const AgentSubRow = memo(function AgentSubRow({
   );
 });
 
+type ChatTarget = { ref: WorkspaceRef; x: number; y: number; search: string };
+
 interface WorkspaceRowProps {
   workspaceRef: WorkspaceRef;
-  hostLabel: string;
-  showHostChip: boolean;
-  hideProjectName?: boolean;
   isActive: boolean;
-  activeAgentKey: string | null;
-  isExpanded: boolean;
-  openAgents: readonly AgentRef[];
-  onCloseTab?: (ref: AgentRef) => void;
-  agentLimit: number;
-  prioritizeActive: boolean;
-  fullAgents: boolean;
-  matchedAgents?: readonly AgentRef[];
-  onMore: (key: string) => void;
-  isCompactLayout: boolean;
+  selected: boolean;
+  count: number;
+  needsPermission: boolean;
+  host: string;
+  showProject: boolean;
   nowMs: number;
   timeBasis: SidebarTimeBasis;
+  compact: boolean;
   theme: PluginTheme;
   appearance: ResolvedAppearance;
-  onToggleExpand: (key: string) => void;
   onOpenWorkspace: (ref: WorkspaceRef) => void;
-  onOpenAgent: (ref: AgentRef) => void;
-  onTogglePin: (ws: PluginWorkspaceSnapshot) => void;
-  onEditWorkspace: (ws: PluginWorkspaceSnapshot) => void;
-  onArchiveWorkspace: (ws: PluginWorkspaceSnapshot) => void;
-  onOpenTouchActions: (ws: PluginWorkspaceSnapshot) => void;
+  onChats: (x: number, y: number) => void;
+  onActions: (ws: PluginWorkspaceSnapshot) => void;
 }
 
 const WorkspaceRow = memo(function WorkspaceRow({
-  workspaceRef,
-  hostLabel,
-  showHostChip,
-  hideProjectName = false,
-  isActive,
-  activeAgentKey,
-  isExpanded,
-  openAgents: agentRefs,
-  onCloseTab,
-  agentLimit,
-  prioritizeActive,
-  fullAgents,
-  matchedAgents,
-  onMore,
-  isCompactLayout,
-  nowMs,
-  timeBasis,
-  theme,
-  appearance,
-  onToggleExpand,
-  onOpenWorkspace,
-  onOpenAgent,
-  onTogglePin,
-  onEditWorkspace,
-  onArchiveWorkspace,
-  onOpenTouchActions,
+  workspaceRef, isActive, selected, count, needsPermission, host, showProject, nowMs, timeBasis, compact, theme, appearance,
+  onOpenWorkspace, onChats, onActions,
 }: WorkspaceRowProps) {
   const ws = useWorkspace(workspaceRef);
   const { t } = useTranslation(messages);
   const [hovered, setHovered] = useState(false);
-  const [confirmingArchive, setConfirmingArchive] = useState(false);
-  const confirmTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-
-  const visibleAgents = matchedAgents ?? previewRows(agentRefs, agentLimit, fullAgents, prioritizeActive ? activeAgentKey : null);
-
-  useEffect(() => {
-    return () => {
-      if (confirmTimerRef.current) clearTimeout(confirmTimerRef.current);
-    };
-  }, []);
-
+  const anchor = useRef<View>(null);
   if (!ws) return null;
-
-  const displayTitle = getWorkspaceDisplayTitle(ws);
-  const indicatorColor = getWorkspaceIndicatorColor(ws.indicator, theme);
-  const isLive = isLiveIndicator(ws.indicator);
-  const activityMs = getWorkspaceActivityMs(ws, timeBasis);
-  const relTime = formatRelativeTime(activityMs, nowMs, t("justNow"));
-  const showHoverActions = IS_WEB && !isCompactLayout && (hovered || confirmingArchive);
-
-  // Soft Paseo-native neutral row surfaces (no harsh white or bright accent bars)
-  const activeBg = withAlpha(theme.colors.foreground, 0.085, theme.colors.surface2);
-  const hoverBg = withAlpha(theme.colors.foreground, 0.045, theme.colors.surface1);
-  const chipBg = withAlpha(theme.colors.foreground, 0.06, theme.colors.surface2);
-  const ringColor = withAlpha(indicatorColor, 0.2, "transparent");
-
-  const handleArchivePress = () => {
-    if (!confirmingArchive) {
-      setConfirmingArchive(true);
-      if (confirmTimerRef.current) clearTimeout(confirmTimerRef.current);
-      confirmTimerRef.current = setTimeout(() => {
-        setConfirmingArchive(false);
-      }, 3500);
-      return;
-    }
-    if (confirmTimerRef.current) clearTimeout(confirmTimerRef.current);
-    setConfirmingArchive(false);
-    onArchiveWorkspace(ws);
+  const title = getWorkspaceDisplayTitle(ws);
+  const colors = theme.colors;
+  const highlighted = selected || isActive;
+  const dot = needsPermission ? colors.statusWarning : getWorkspaceIndicatorColor(ws.indicator, theme);
+  const live = needsPermission || isLiveIndicator(ws.indicator);
+  const showActions = compact || hovered || !IS_WEB;
+  const project = showProject ? ws.projectDisplayName : "";
+  const [firstLabel] = ws.labels;
+  const relativeTime = formatRelativeTime(getWorkspaceActivityMs(ws, timeBasis), nowMs, t("justNow"));
+  const accessibleName = [title, ws.pinnedAt && t("secPinned"), host, project, ...ws.labels, relativeTime].filter(Boolean).join(" · ");
+  const meta = { fontSize: appearance.metaFontSize, fontFamily: appearance.fontFamily, fontWeight: "400" as const };
+  const detail = { ...meta, color: colors.foreground, opacity: appearance.detailOpacity };
+  const chipBg = withAlpha(colors.foreground, 0.06, colors.surface2);
+  const chip = { paddingHorizontal: 5, borderRadius: 4, backgroundColor: chipBg };
+  const chipText = { ...detail, opacity: appearance.detailOpacity + (highlighted ? 0.1 : 0.05) };
+  const muted = colors.foregroundMuted;
+  const openChats = () => {
+    if (compact || !anchor.current?.measureInWindow) return onChats(0, 0);
+    anchor.current.measureInWindow((x, y, width) => onChats(x + width, y));
   };
-
-  const webHoverProps = IS_WEB
-    ? ({
-        onMouseEnter: () => setHovered(true),
-        onMouseLeave: () => setHovered(false),
-      } as Record<string, unknown>)
-    : {};
-
-  const visibleLabels = ws.labels.slice(0, 2);
-  const extraLabelCount = Math.max(0, ws.labels.length - visibleLabels.length);
-  const hasLine2Meta = showHostChip || !hideProjectName || visibleLabels.length > 0;
-  const singleLineMinHeight = Math.max(30, appearance.rowMinHeight - 14);
-  const singleLinePaddingV = Math.max(4, appearance.rowPaddingVertical - 1.5);
-
-  const agentPill =
-    agentRefs.length > 0 ? (
-      <Pressable
-        onPress={(e) => {
-          e.stopPropagation?.();
-          onToggleExpand(workspaceRef.key);
-        }}
-        style={{
-          flexDirection: "row",
-          alignItems: "center",
-          gap: 3.5,
-          paddingHorizontal: 6,
-          paddingVertical: 2,
-          borderRadius: 99,
-          backgroundColor: isExpanded
-            ? withAlpha(theme.colors.foreground, 0.1, chipBg)
-            : chipBg,
-          flexShrink: 0,
-        }}
-      >
-        {agentRefs.slice(0, 4).map((aRef) => (
-          <AgentDot key={aRef.key} agentRef={aRef} theme={theme} />
-        ))}
-        {agentRefs.length > 1 ? (
-          <Text
-            style={{
-              fontSize: appearance.metaFontSize - 0.5,
-              fontFamily: appearance.fontFamily,
-              color: theme.colors.foregroundMuted,
-              opacity: appearance.metaOpacity,
-            }}
-          >
-            {agentRefs.length}
-          </Text>
-        ) : null}
-        <Icon
-          name={isExpanded ? "ChevronDown" : "ChevronRight"}
-          size={10}
-          color={theme.colors.foregroundMuted}
-        />
-      </Pressable>
-    ) : null;
-
   return (
-    <View style={{ marginBottom: 1 }}>
-      <Pressable
-        onPress={() => onOpenWorkspace(workspaceRef)}
-        style={{
-          minHeight: hasLine2Meta ? appearance.rowMinHeight : singleLineMinHeight,
-          paddingVertical: hasLine2Meta
-            ? appearance.rowPaddingVertical
-            : singleLinePaddingV,
-          paddingHorizontal: appearance.rowPaddingHorizontal,
-          marginHorizontal: appearance.rowMarginHorizontal,
-          borderRadius: 7,
-          backgroundColor: isActive ? activeBg : hovered ? hoverBg : "transparent",
-          justifyContent: "center",
-          gap: hasLine2Meta ? appearance.rowGap : 0,
-        }}
-        {...webHoverProps}
-      >
-        {/* Line 1: Status dot + Title + Time / Quick actions */}
-        <View style={{ flexDirection: "row", alignItems: "center", gap: 7 }}>
-          <View
-            style={{
-              width: 11,
-              height: 11,
-              borderRadius: 99,
-              alignItems: "center",
-              justifyContent: "center",
-              backgroundColor: isLive ? ringColor : "transparent",
-              flexShrink: 0,
-            }}
-          >
-            <View
-              style={{
-                width: 6,
-                height: 6,
-                borderRadius: 99,
-                backgroundColor: indicatorColor,
-                opacity: isLive ? 0.92 : 0.3,
-              }}
-            />
+    <View
+      ref={anchor} collapsable={false}
+      {...(IS_WEB ? { onMouseEnter: () => setHovered(true), onMouseLeave: () => setHovered(false) } : {})}
+      style={{ marginHorizontal: appearance.rowMarginHorizontal + 3, paddingLeft: appearance.rowPaddingHorizontal - 1,
+        paddingRight: 3, paddingVertical: Math.max(2, appearance.rowPaddingVertical - 4), borderRadius: 7,
+        borderWidth: 1, borderColor: highlighted ? withAlpha(colors.accent, 0.28, colors.border) : "transparent",
+        backgroundColor: highlighted ? withAlpha(colors.accent, 0.1, colors.surface2)
+          : hovered ? withAlpha(colors.foreground, 0.055, colors.surface1) : "transparent" }}>
+      <View style={{ flexDirection: "row", alignItems: "center" }}>
+        <Pressable accessibilityRole="button" accessibilityLabel={accessibleName} accessibilityState={{ selected: isActive }}
+          onPress={() => onOpenWorkspace(workspaceRef)} onLongPress={() => onActions(ws)}
+          style={{ flex: 1, minWidth: 0, minHeight: compact ? 40 : 26, flexDirection: "row", alignItems: "center", gap: 8 }}>
+          <View style={{ width: 12, height: 12, marginHorizontal: -3, alignItems: "center", justifyContent: "center",
+            borderRadius: 6, backgroundColor: live ? withAlpha(dot, 0.2, "transparent") : "transparent" }}>
+            <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: dot, opacity: live ? 1 : 0.55 }} />
           </View>
-
-          <Text
-            numberOfLines={1}
-            style={{
-              flex: 1,
-              fontSize: appearance.titleFontSize,
-              lineHeight: appearance.titleLineHeight,
-              fontFamily: appearance.fontFamily,
-              fontWeight: isActive ? "500" : "400",
-              color: theme.colors.foreground,
-              opacity:
-                isActive || hovered
-                  ? appearance.titleActiveOpacity
-                  : appearance.titleOpacity,
-            }}
-          >
-            {displayTitle}
-          </Text>
-
-          {showHoverActions ? (
-            <View style={{ flexDirection: "row", alignItems: "center", gap: 2, flexShrink: 0 }}>
-              <Pressable
-                accessibilityLabel={ws.pinnedAt ? t("unpin") : t("pin")}
-                onPress={(e) => {
-                  e.stopPropagation?.();
-                  onTogglePin(ws);
-                }}
-                style={{
-                  paddingHorizontal: 4,
-                  paddingVertical: 2,
-                  borderRadius: 4,
-                }}
-              >
-                <Icon
-                  name={ws.pinnedAt ? "PinOff" : "Pin"}
-                  size={12.5}
-                  color={ws.pinnedAt ? theme.colors.statusWarning : theme.colors.foregroundMuted}
-                />
-              </Pressable>
-
-              <Pressable
-                accessibilityLabel={t("edit")}
-                onPress={(e) => {
-                  e.stopPropagation?.();
-                  onEditWorkspace(ws);
-                }}
-                style={{
-                  paddingHorizontal: 4,
-                  paddingVertical: 2,
-                  borderRadius: 4,
-                }}
-              >
-                <Icon name="Pencil" size={12.5} color={theme.colors.foregroundMuted} />
-              </Pressable>
-
-              <Pressable
-                accessibilityLabel={confirmingArchive ? t("confirmArchive") : t("archive")}
-                onPress={(e) => {
-                  e.stopPropagation?.();
-                  handleArchivePress();
-                }}
-                style={{
-                  paddingHorizontal: confirmingArchive ? 5 : 4,
-                  paddingVertical: 2,
-                  borderRadius: 4,
-                  backgroundColor: confirmingArchive
-                    ? withAlpha(theme.colors.statusDanger, 0.16, theme.colors.surface2)
-                    : "transparent",
-                }}
-              >
-                {confirmingArchive ? (
-                  <Text
-                    style={{
-                      fontSize: appearance.metaFontSize - 0.5,
-                      fontWeight: "500",
-                      fontFamily: appearance.fontFamily,
-                      color: theme.colors.statusDanger,
-                    }}
-                  >
-                    {t("confirmArchive")}
-                  </Text>
-                ) : (
-                  <Icon name="Archive" size={12.5} color={theme.colors.foregroundMuted} />
-                )}
-              </Pressable>
-              {!hasLine2Meta ? agentPill : null}
-            </View>
-          ) : (
-            <View style={{ flexDirection: "row", alignItems: "center", gap: 5, flexShrink: 0 }}>
-              {!hasLine2Meta ? agentPill : null}
-              {relTime ? (
-                <Text
-                  numberOfLines={1}
-                  style={{
-                    fontSize: appearance.metaFontSize,
-                    fontFamily: appearance.fontFamily,
-                    color: theme.colors.foregroundMuted,
-                    opacity: appearance.metaOpacity,
-                  }}
-                >
-                  {relTime}
-                </Text>
-              ) : null}
-              {isCompactLayout || !IS_WEB ? (
-                <Pressable
-                  accessibilityLabel={t("moreActions")}
-                  onPress={(e) => {
-                    e.stopPropagation?.();
-                    onOpenTouchActions(ws);
-                  }}
-                  style={{ padding: 2, borderRadius: 4 }}
-                >
-                  <Icon name="MoreHorizontal" size={13} color={theme.colors.foregroundMuted} />
-                </Pressable>
-              ) : null}
-            </View>
-          )}
+          <Text numberOfLines={1} style={{ flexShrink: 1, fontSize: appearance.titleFontSize, fontFamily: appearance.fontFamily,
+            color: colors.foreground, fontWeight: highlighted ? "600" : "500",
+            opacity: highlighted ? appearance.titleActiveOpacity : appearance.titleOpacity + 0.06 }}>{title}</Text>
+          {ws.pinnedAt && <Icon name="Pin" size={11} color={muted} />}
+        </Pressable>
+        <Pressable accessibilityRole="button" accessibilityLabel={t("moreActions")} onFocus={() => setHovered(true)}
+          onBlur={() => setHovered(false)} onPress={() => onActions(ws)}
+          style={{ padding: compact ? 9 : 4, minHeight: compact ? 40 : 26, justifyContent: "center", opacity: showActions ? 1 : 0 }}>
+          <Icon name="Ellipsis" size={15} color={muted} />
+        </Pressable>
+        {count > 0 && <Pressable accessibilityRole="button"
+          accessibilityLabel={[t("openChats", { count }), needsPermission && t("statusNeedsInput")].filter(Boolean).join(" · ")}
+          onPress={openChats} style={{ flexDirection: "row", alignItems: "center", gap: 5, minHeight: compact ? 40 : 26 }}>
+          {needsPermission && <Text style={{ ...meta, color: colors.statusWarning }}>{t("statusNeedsInput")}</Text>}
+          <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 3, minWidth: 40,
+            paddingHorizontal: 6, paddingVertical: 2, borderRadius: 99, backgroundColor: chipBg }}>
+            <Text style={{ ...chipText, fontVariant: ["tabular-nums"] }}>{count}</Text>
+            <Icon name="ChevronRight" size={12} color={muted} />
+          </View>
+        </Pressable>}
+      </View>
+      <Pressable onPress={() => onOpenWorkspace(workspaceRef)} accessible={false} focusable={false}
+        style={{ flexDirection: "row", alignItems: "center", gap: 4, paddingLeft: 14, paddingRight: 4 }}>
+        <View style={{ ...chip, flexShrink: 0, maxWidth: "40%" }}>
+          <Text numberOfLines={1} style={chipText}>{host}</Text>
         </View>
-
-        {/* Line 2: Host · Project · Custom Labels + Right-side Agent dot matrix */}
-        {hasLine2Meta ? (
-          <View
-            style={{
-              flexDirection: "row",
-              alignItems: "center",
-              justifyContent: "space-between",
-              paddingLeft: 18,
-              gap: 8,
-            }}
-          >
-            <View
-              style={{
-                flex: 1,
-                flexDirection: "row",
-                alignItems: "center",
-                gap: 5,
-                overflow: "hidden",
-              }}
-            >
-              {showHostChip ? (
-                <View
-                  style={{
-                    paddingHorizontal: 5,
-                    paddingVertical: 1,
-                    borderRadius: 4,
-                    backgroundColor: chipBg,
-                    flexShrink: 0,
-                  }}
-                >
-                  <Text
-                    numberOfLines={1}
-                    style={{
-                      fontSize: appearance.metaFontSize - 0.5,
-                      fontFamily: appearance.fontFamily,
-                      color: theme.colors.foregroundMuted,
-                      opacity: appearance.metaOpacity,
-                    }}
-                  >
-                    {hostLabel}
-                  </Text>
-                </View>
-              ) : null}
-
-              {!hideProjectName ? (
-                <Text
-                  numberOfLines={1}
-                  style={{
-                    fontSize: appearance.metaFontSize,
-                    fontFamily: appearance.fontFamily,
-                    color: theme.colors.foregroundMuted,
-                    opacity: appearance.metaOpacity,
-                    flexShrink: 1,
-                  }}
-                >
-                  {ws.projectDisplayName}
-                </Text>
-              ) : null}
-
-              {visibleLabels.map((lbl) => {
-                const tinted = appearance.labelStyle === "tinted";
-                const lc = getLabelColor(lbl);
-                return (
-                  <View
-                    key={lbl}
-                    style={{
-                      paddingHorizontal: 5,
-                      paddingVertical: 1,
-                      borderRadius: 4,
-                      backgroundColor: tinted
-                        ? withAlpha(lc, 0.12, chipBg)
-                        : chipBg,
-                      flexShrink: 0,
-                    }}
-                  >
-                    <Text
-                      numberOfLines={1}
-                      style={{
-                        fontSize: appearance.metaFontSize - 0.5,
-                        fontFamily: appearance.fontFamily,
-                        color: tinted ? lc : theme.colors.foregroundMuted,
-                        opacity: tinted ? 0.88 : appearance.metaOpacity,
-                      }}
-                    >
-                      {lbl}
-                    </Text>
-                  </View>
-                );
-              })}
-
-              {extraLabelCount > 0 ? (
-                <Text
-                  style={{
-                    fontSize: appearance.metaFontSize - 0.5,
-                    fontFamily: appearance.fontFamily,
-                    color: theme.colors.foregroundMuted,
-                    opacity: appearance.metaOpacity,
-                    flexShrink: 0,
-                  }}
-                >
-                  +{extraLabelCount}
-                </Text>
-              ) : null}
-            </View>
-
-            {agentPill}
+        {project ? <Text numberOfLines={1} style={{ ...detail, flexShrink: 1 }}>{project}</Text> : null}
+        {firstLabel ? <>
+          <View style={{ ...chip, flexShrink: 1, minWidth: 0,
+            backgroundColor: appearance.labelStyle === "tinted" ? withAlpha(getLabelColor(firstLabel), 0.12, chipBg) : chipBg }}>
+            <Text numberOfLines={1} style={chipText}>{firstLabel}</Text>
           </View>
-        ) : null}
+          {ws.labels.length > 1 && <Text style={detail}>+{ws.labels.length - 1}</Text>}
+        </> : null}
+        {relativeTime ? <Text style={{ ...detail, marginLeft: "auto", fontVariant: ["tabular-nums"] }}>{relativeTime}</Text> : null}
       </Pressable>
-
-      {/* Local expanded Agent sub-rows */}
-      {isExpanded && agentRefs.length > 0 ? (
-        <View style={{ paddingVertical: 2 }}>
-          {visibleAgents.map((aRef) => (
-            <AgentSubRow
-              key={aRef.key}
-              agentRef={aRef}
-              isActive={activeAgentKey === aRef.key}
-              nowMs={nowMs}
-              theme={theme}
-              appearance={appearance}
-              onCloseTab={onCloseTab}
-              onSelect={onOpenAgent}
-            />
-          ))}
-          {!matchedAgents && agentRefs.length > agentLimit ? (
-            <Pressable onPress={() => onMore(workspaceRef.key)} style={{ paddingVertical: 6, paddingLeft: 36 }}>
-              <Text style={{ fontSize: appearance.metaFontSize, color: theme.colors.foregroundMuted }}>
-                {fullAgents ? t("showLess") : t("moreAgents", { count: agentRefs.length - agentLimit })}
-              </Text>
-            </Pressable>
-          ) : null}
-        </View>
-      ) : null}
     </View>
   );
 });
+
+function ChatPicker({ target, agents, compact, activeKey, onDismiss, onSelect, onCloseTab, theme, appearance, nowMs, host }: {
+  target: ChatTarget;
+  agents: readonly AgentRef[];
+  compact: boolean;
+  activeKey: string | null;
+  onDismiss: () => void;
+  onSelect: (ref: AgentRef) => void;
+  onCloseTab?: (ref: AgentRef) => void;
+  theme: PluginTheme;
+  appearance: ResolvedAppearance;
+  nowMs: number;
+  host: string;
+}) {
+  const ws = useWorkspace(target.ref);
+  const { t } = useTranslation(messages);
+  const { width, height } = useWindowDimensions();
+  const [text, setText] = useState(target.search);
+  const [filter, setFilter] = useState<"all" | "0" | "1">("all");
+  const [searchFocused, setSearchFocused] = useState(false);
+  const needle = text.trim().toLowerCase();
+  const order = useMemo(() => new Map(agents.map((agent, index) => [agent.key, index])), [agents]);
+  const sections = useAgents(useMemo(() => ({
+    where: (a: PluginAgentSnapshot) => order.has(a.ref.key) &&
+      (filter === "all" || String(agentPriority(a)) === filter) &&
+      (!needle || getAgentDisplayTitle(a).toLowerCase().includes(needle)),
+    groupBy: (a: PluginAgentSnapshot) => String(agentPriority(a)),
+    orderBy: (a: PluginAgentSnapshot, b: PluginAgentSnapshot) => order.get(a.ref.key)! - order.get(b.ref.key)!,
+  }), [order, needle, filter]));
+  const colors = theme.colors;
+  const muted = colors.foregroundMuted;
+  const rowHeight = compact ? 46 : appearance.subRowHeight + 10;
+  const sectionHeight = 28;
+  const list = useMemo(() => {
+    const rows: Array<{ key: string; offset: number; agent: AgentRef } | { key: string; offset: number; section: "0" | "1" | "2"; count: number }> = [];
+    let offset = 0;
+    let count = 0;
+    for (const section of ["0", "1", "2"] as const) {
+      const items = sections.find((group) => group.key === section)?.items;
+      if (!items?.length) continue;
+      rows.push({ key: `section:${section}`, section, count: items.length, offset });
+      offset += sectionHeight;
+      for (const agent of items) {
+        rows.push({ key: agent.key, agent, offset });
+        offset += rowHeight;
+      }
+      count += items.length;
+    }
+    return { rows, count };
+  }, [sections, rowHeight]);
+  const sectionTitle = { "0": t("chatNeedsYou"), "1": t("statusRunning"), "2": t("chatRecent") };
+  const panelWidth = Math.min(374, width - 24);
+  const panelHeight = Math.min(height - 24, 596, 158 + Math.max(4, agents.length) * rowHeight);
+  const left = Math.max(12, Math.min(target.x + 14, width - panelWidth - 12));
+  const top = Math.max(12, Math.min(target.y - 18, height - panelHeight - 12));
+  const body = (
+    <View style={{ flex: 1, minHeight: 0, paddingTop: 12 }}>
+      <View style={{ flexDirection: "row", gap: 10, alignItems: "center", paddingHorizontal: 14, marginBottom: 12 }}>
+        {compact && <Pressable accessibilityRole="button" accessibilityLabel={t("backToList")} onPress={onDismiss} hitSlop={8} style={{ padding: 6 }}>
+          <Icon name="ArrowLeft" color={colors.foreground} size={18} />
+        </Pressable>}
+        <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
+          <Text numberOfLines={1} style={{ fontSize: 14, fontWeight: "600", color: colors.foreground }}>{ws ? getWorkspaceDisplayTitle(ws) : host}</Text>
+          <Text numberOfLines={1} style={{ fontSize: 11, fontWeight: "400", color: colors.foreground, opacity: appearance.detailOpacity }}>{[host, ws?.projectDisplayName, ws?.labels.join(", ")].filter(Boolean).join(" · ")}</Text>
+        </View>
+        {!compact && <Pressable accessibilityRole="button" accessibilityLabel={t("backToList")} onPress={onDismiss} hitSlop={6} style={{ padding: 5 }}>
+          <Icon name="X" color={muted} size={15} />
+        </Pressable>}
+      </View>
+      <View style={{ flexDirection: "row", alignItems: "center", gap: 7, backgroundColor: withAlpha(colors.foreground, 0.055, colors.surface2),
+        borderRadius: 7, borderWidth: 1, borderColor: searchFocused ? withAlpha(colors.accent, 0.6, colors.accent) : "transparent",
+        marginHorizontal: 12, paddingHorizontal: 10, height: compact ? 40 : 34 }}>
+        <Icon name="Search" size={14} color={muted} />
+        <TextInput onFocus={() => setSearchFocused(true)} onBlur={() => setSearchFocused(false)} autoFocus={!compact} value={text} onChangeText={setText} placeholder={t("chatSearch")} accessibilityLabel={t("chatSearch")}
+          placeholderTextColor={muted} style={{ flex: 1, minWidth: 0, color: colors.foreground, fontSize: 13, paddingVertical: 0, ...(IS_WEB ? { outlineColor: "transparent", outlineWidth: 0, outlineStyle: "solid" as const } : {}) }} />
+        {text ? <Pressable onPress={() => setText("")} accessibilityLabel={t("clearChatSearch")} hitSlop={6}><Icon name="X" size={14} color={muted} /></Pressable> : null}
+      </View>
+      <View style={{ flexDirection: "row", alignItems: "center", paddingHorizontal: 12, paddingVertical: 9, gap: 3 }}>
+        {(["all", "0", "1"] as const).map((id) => (
+          <Pressable key={id} accessibilityRole="button" accessibilityState={{ selected: filter === id }} onPress={() => setFilter(id)}
+            style={{ paddingHorizontal: 7, paddingVertical: compact ? 9 : 6, borderRadius: 6,
+              backgroundColor: filter === id ? withAlpha(colors.accent, 0.13, colors.surface2) : "transparent" }}>
+            <Text style={{ fontSize: 12, fontWeight: "500", color: filter === id ? colors.accent : muted }}>
+              {id === "all" ? t("chatAll") : sectionTitle[id]}
+            </Text>
+          </Pressable>
+        ))}
+        <Text style={{ flex: 1, textAlign: "right", fontSize: 11, color: muted }}>{list.count} / {agents.length}</Text>
+      </View>
+      <FlatList key={filter + ":" + needle} data={list.rows} keyExtractor={(item) => item.key}
+        style={{ flex: 1, minHeight: 0 }} contentContainerStyle={{ paddingBottom: 10 }} keyboardShouldPersistTaps="handled"
+        initialNumToRender={16} getItemLayout={(_, index) => {
+          const item = list.rows[index];
+          return { index, length: item && "section" in item ? sectionHeight : rowHeight, offset: item?.offset ?? 0 };
+        }}
+        ListEmptyComponent={<Text style={{ padding: 24, color: muted, textAlign: "center" }}>{t(agents.length ? "emptyChats" : "noAgents")}</Text>}
+        renderItem={({ item }) => "section" in item ? (
+          <View style={{ height: sectionHeight, paddingHorizontal: 14, justifyContent: "center" }}>
+            <Text accessibilityRole="header" style={{ fontSize: 11, fontWeight: "600",
+              color: item.section === "0" ? colors.statusWarning : item.section === "1" ? colors.statusSuccess : muted }}>
+              {sectionTitle[item.section]} · {item.count}
+            </Text>
+          </View>
+        ) : <AgentSubRow agentRef={item.agent} isActive={item.key === activeKey} compact={compact} rowHeight={rowHeight}
+          nowMs={nowMs} theme={theme} appearance={appearance} onSelect={onSelect} onCloseTab={onCloseTab} />} />
+    </View>
+  );
+  if (compact) return body;
+  return (
+    <Overlay transparent visible onRequestClose={onDismiss} animationType="none">
+      <View style={{ flex: 1 }}>
+        <Pressable accessibilityLabel={t("backToList")} onPress={onDismiss} style={{ flex: 1, backgroundColor: "rgba(0,0,0,0.12)" }} />
+        <View style={{ position: "absolute", left, top, width: panelWidth, height: panelHeight, borderRadius: 14,
+          borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface1,
+          shadowColor: "#000000", shadowOpacity: 0.24, shadowRadius: 22, shadowOffset: { width: 0, height: 9 }, elevation: 10 }}>
+          {body}
+        </View>
+      </View>
+    </Overlay>
+  );
+}
 
 interface EditWorkspaceModalProps {
   workspace: PluginWorkspaceSnapshot | null;
@@ -1465,7 +1211,7 @@ export function FocusSidebarView({
     where: (a: PluginAgentSnapshot) => !a.background,
     groupBy: (a: PluginAgentSnapshot) => ({ key: a.workspace.key, title: a.workspaceId }),
     orderBy: (a: PluginAgentSnapshot, b: PluginAgentSnapshot) =>
-      agentPriority(a) - agentPriority(b) || b.lastActivityAt.localeCompare(a.lastActivityAt),
+      b.lastActivityAt.localeCompare(a.lastActivityAt) || a.ref.key.localeCompare(b.ref.key),
   }), []));
   // Layouts are scoped to this plugin installation. Never guess another host's tabs.
   const layouts = useMemo(() => {
@@ -1487,32 +1233,37 @@ export function FocusSidebarView({
     const cleanups = Array.from(layouts.values(), (layout) => layout.subscribe(refresh));
     return () => cleanups.forEach((unsubscribe) => unsubscribe());
   }, [layouts]);
-  const openByWorkspace = useMemo(() => {
-    const result = new Map<string, readonly AgentRef[]>();
+  const running = useAgents(useMemo(() => ({
+    where: (a: PluginAgentSnapshot) => !a.background && a.status === "running",
+  }), []));
+  const previous = useRef<{ running: Set<string>; chats: Map<string, readonly AgentRef[]> } | null>(null);
+  const ordered = useMemo(() => {
+    const prior = previous.current;
+    const started = new Set(running.filter((ref) => !prior?.running.has(ref.key)).map((ref) => ref.key));
+    const chats = new Map<string, readonly AgentRef[]>();
     for (const group of groups) {
-      const layout = layouts.get(group.key);
-      if (!layout) continue;
+      chats.set(group.key, keepChatOrder(group.items, prior?.chats.get(group.key), started));
+    }
+    return { running: new Set(running.map((ref) => ref.key)), chats };
+  }, [groups, running]);
+  useEffect(() => { previous.current = ordered; }, [ordered]);
+  const visibleByWorkspace = useMemo(() => {
+    const result = new Map(ordered.chats);
+    for (const [key, layout] of layouts) {
       const tabs = agentTabs(layout);
-      if (tabs) result.set(group.key, group.items.filter((ref) => tabs.has(ref.id)));
+      // Only a missing layout falls back to recent chats. A known empty layout stays empty.
+      if (tabs) result.set(key, result.get(key)!.filter((ref) => tabs.has(ref.id)));
     }
     return result;
-  }, [groups, layouts, revision]);
-  // A known layout with zero chat tabs stays empty. Only unknown layouts use recent chats.
-  const recentGroups = useAgents(useMemo(() => ({
-    where: (a: PluginAgentSnapshot) => !a.background && !openByWorkspace.has(a.workspace.key),
-    groupBy: (a: PluginAgentSnapshot) => a.workspace.key,
-    orderBy: ["lastActivityAt", "desc"] as const,
-  }), [openByWorkspace]));
-  const visibleByWorkspace = useMemo(() => {
-    const result = new Map(openByWorkspace);
-    for (const group of recentGroups) result.set(group.key, group.items);
-    return result;
-  }, [openByWorkspace, recentGroups]);
+  }, [ordered, layouts, revision]);
+  const permissions = useAgents(useMemo(() => ({
+    where: (a: PluginAgentSnapshot) => !a.background && a.attentionReason === "permission",
+  }), []));
+  const permissionKeys = useMemo(() => new Set(permissions.map((ref) => ref.key)), [permissions]);
   const searchGroups = useAgents(useMemo(() => ({
     where: (a: PluginAgentSnapshot) => Boolean(normalizedQuery) && !a.background &&
       getAgentDisplayTitle(a).toLowerCase().includes(normalizedQuery),
     groupBy: (a: PluginAgentSnapshot) => a.workspace.key,
-    orderBy: ["lastActivityAt", "desc"] as const,
   }), [normalizedQuery]));
   const matches = useMemo(() => {
     const result = new Map<string, readonly AgentRef[]>();
@@ -1585,26 +1336,37 @@ export function FocusSidebarView({
   const older30dRefs = useWorkspaces(older30dQuery);
   const olderAllRefs = bucketsByKey.get("older") ?? [];
 
-  const rowOptions = (key: string) => ({
-    isExpanded: matches.has(key) || tree.workspaces.includes(key),
-    openAgents: visibleByWorkspace.get(key) ?? [],
-    onCloseTab: !layouts.has(key) ? undefined : (ref: AgentRef) => {
-      const layout = layouts.get(key);
-      if (!layout) return;
-      try {
-        const tabId = agentTabs(layout)?.get(ref.id);
-        if (tabId) layout.close(tabId);
-        else toast.error(t("noChatLayout"));
-      } catch (err) { toast.error(getErrorMessage(err)); }
-    },
-    matchedAgents: matches.get(key),
-    agentLimit: Number(appearanceSettingsValues.agentLimit),
-    prioritizeActive: appearanceSettingsValues.followActive,
-    fullAgents: tree.full.includes(key),
-    onMore: tree.toggleFull,
-    onToggleExpand: tree.toggleWorkspace,
-  });
-
+  const [target, setTarget] = useState<ChatTarget | null>(null);
+  const [filtersOpen, setFiltersOpen] = useState(false);
+  const [archiveTarget, setArchiveTarget] = useState<PluginWorkspaceSnapshot | null>(null);
+  const key = target?.ref.key;
+  const chatLayout = key ? layouts.get(key) : undefined;
+  const picker = target && (
+    <ChatPicker key={target.ref.key} target={target} compact={layout.compact}
+      agents={visibleByWorkspace.get(target.ref.key) ?? []} activeKey={active.agent?.key ?? null}
+      host={hostLabelById.get(target.ref.hostId) ?? target.ref.hostId}
+      onDismiss={() => setTarget(null)} onSelect={(ref) => { setTarget(null); navigation.openAgent(ref); }}
+      onCloseTab={chatLayout ? (ref) => {
+        try {
+          const tabId = agentTabs(chatLayout)?.get(ref.id);
+          if (tabId) chatLayout.close(tabId);
+          else toast.error(t("noChatLayout"));
+        } catch (err) { toast.error(getErrorMessage(err)); }
+      } : undefined}
+      theme={theme} appearance={appearance} nowMs={nowMs} />
+  );
+  const renderWorkspace = (ref: WorkspaceRef) => {
+    const found = matches.get(ref.key);
+    const visible = visibleByWorkspace.get(ref.key);
+    return (
+      <WorkspaceRow key={ref.key} workspaceRef={ref} selected={key === ref.key}
+        count={found?.length ?? visible?.length ?? 0} needsPermission={visible?.some((agent) => permissionKeys.has(agent.key)) ?? false}
+        host={hostLabelById.get(ref.hostId) ?? ref.hostId} showProject={groupMode === "time"} nowMs={nowMs} timeBasis={timeBasis}
+        isActive={active.workspace?.key === ref.key} theme={theme} appearance={appearance} compact={layout.compact}
+        onOpenWorkspace={navigation.openWorkspace} onActions={setTouchMenuWs}
+        onChats={(x, y) => setTarget({ ref, x, y, search: found ? query.trim() : "" })} />
+    );
+  };
 
   const handleOpenProject = useCallback(
     (ref: ProjectRef) => {
@@ -1739,117 +1501,35 @@ export function FocusSidebarView({
   });
 
   return (
-    <View style={{ flex: 1, minHeight: 0, backgroundColor: "transparent" }}>
-      {/* Top soft filter bar */}
-      <View
-        style={{
-          paddingHorizontal: 10,
-          paddingTop: 8,
-          paddingBottom: 8,
-          borderBottomWidth: 1,
-          borderBottomColor: softBorder,
-          gap: 7,
-        }}
-      >
-        <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-          <View
-            style={{
-              flex: 1,
-              flexDirection: "row",
-              alignItems: "center",
-              height: 30,
-              borderRadius: 7,
-              borderWidth: 1,
-              borderColor: softBorder,
-              backgroundColor: softSurface,
-              paddingHorizontal: 8,
-              gap: 6,
-            }}
-          >
-            <Icon name="Search" size={12.5} color={theme.colors.foregroundMuted} />
-            <TextInput
-              value={query}
-              onChangeText={setQuery}
-              placeholder={t("searchPlaceholder")}
-              placeholderTextColor={theme.colors.foregroundMuted}
-              style={{
-                flex: 1,
-                fontSize: appearance.metaFontSize + 0.5,
-                fontFamily: appearance.fontFamily,
-                color: theme.colors.foreground,
-                opacity: appearance.titleActiveOpacity,
-                paddingVertical: 0,
-              }}
-            />
-            {query ? (
-              <Pressable onPress={() => setQuery("")} style={{ padding: 2 }}>
-                <Icon name="X" size={11.5} color={theme.colors.foregroundMuted} />
-              </Pressable>
-            ) : null}
-          </View>
-
-          <Pressable
-            accessibilityLabel={t("newWorkspace")}
-            onPress={() => {
-              setProjectSearchQuery("");
-              setNewWsModalOpen(true);
-            }}
-            style={{
-              height: 30,
-              width: 30,
-              borderRadius: 7,
-              borderWidth: 1,
-              borderColor: softBorder,
-              backgroundColor: softSurface,
-              alignItems: "center",
-              justifyContent: "center",
-            }}
-          >
-            <Icon name="Plus" size={14} color={theme.colors.foregroundMuted} />
+    <View style={{ flex: 1, minHeight: 0, backgroundColor: theme.colors.surface0 === "#000000" ? theme.colors.surface2 : "transparent" }}>
+      {picker}
+      <View style={{ flex: 1, minHeight: 0, display: layout.compact && target ? "none" : "flex" }}>
+      <View style={{ paddingHorizontal: 11, paddingVertical: 9, gap: 9, borderBottomWidth: 1, borderBottomColor: softBorder }}>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 3 }}>
+          <Text numberOfLines={1} style={{ flex: 1, marginLeft: 3, fontSize: 14, fontWeight: "600", color: theme.colors.foreground }}>{t("workspaceList")}</Text>
+          {!normalizedQuery && <Pressable accessibilityRole="button" accessibilityLabel={t("collapseAll")} style={{ padding: 7 }} onPress={() => tree.collapse(groupMode === "time")}>
+            <Icon name="ChevronsDownUp" size={15} color={theme.colors.foregroundMuted} />
+          </Pressable>}
+          <Pressable accessibilityRole="button" accessibilityLabel={t("appearanceButton")} onPress={() => setAppearanceModalOpen(true)} style={{ padding: 7 }}>
+            <Icon name="SlidersHorizontal" size={15} color={theme.colors.foregroundMuted} />
           </Pressable>
-
-          {!normalizedQuery && (
-            <Pressable accessibilityLabel={t("collapseAll")} hitSlop={5}
-              onPress={() => tree.collapse(groupMode === "time")}
-              style={{ padding: 6 }}>
-              <Icon name="ChevronsDownUp" size={15} color={theme.colors.foregroundMuted} />
-            </Pressable>
-          )}
-          <Pressable
-            accessibilityLabel={t("appearanceButton")}
-            onPress={() => setAppearanceModalOpen(true)}
-            style={{
-              height: 30,
-              width: 30,
-              borderRadius: 7,
-              borderWidth: 1,
-              borderColor: softBorder,
-              backgroundColor: softSurface,
-              alignItems: "center",
-              justifyContent: "center",
-            }}
-          >
-            <Icon name="SlidersHorizontal" size={13} color={theme.colors.foregroundMuted} />
+          <Pressable accessibilityRole="button" accessibilityLabel={t("sidebarSwitchToDefault")} onPress={onSelectDefault} style={{ padding: 7 }}>
+            <Icon name="PanelLeft" size={15} color={theme.colors.foregroundMuted} />
           </Pressable>
-
-          <Pressable
-            accessibilityLabel={t("sidebarSwitchToDefault")}
-            onPress={onSelectDefault}
-            style={{
-              height: 30,
-              width: 30,
-              borderRadius: 7,
-              borderWidth: 1,
-              borderColor: softBorder,
-              backgroundColor: softSurface,
-              alignItems: "center",
-              justifyContent: "center",
-            }}
-          >
-            <Icon name="PanelLeft" size={13} color={theme.colors.foregroundMuted} />
+          <Pressable accessibilityRole="button" accessibilityLabel={t("newWorkspace")} onPress={() => { setProjectSearchQuery(""); setNewWsModalOpen(true); }} style={{ padding: 6, borderRadius: 7, backgroundColor: softSurface }}>
+            <Icon name="Plus" size={17} color={theme.colors.foreground} />
           </Pressable>
         </View>
-
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 7, paddingHorizontal: 10, backgroundColor: softSurface, borderRadius: 8, height: layout.compact ? 40 : 33 }}>
+          <Icon name="Search" size={14} color={theme.colors.foregroundMuted} />
+          <TextInput accessibilityLabel={t("searchPlaceholder")} value={query} onChangeText={setQuery} placeholder={t("searchPlaceholder")} placeholderTextColor={theme.colors.foregroundMuted}
+            style={{ flex: 1, minWidth: 0, fontSize: 12.5, paddingVertical: 0, color: theme.colors.foreground }} />
+          {!!query && <Pressable accessibilityLabel={t("clearChatSearch")} onPress={() => setQuery("")} hitSlop={4}><Icon name="X" size={13} color={theme.colors.foregroundMuted} /></Pressable>}
+          {(hosts.length > 1 || availableLabels.length > 0 || selectedHostId || selectedLabel) && <Pressable accessibilityLabel={t("filters")} accessibilityState={{ expanded: filtersOpen }} onPress={() => setFiltersOpen(!filtersOpen)} hitSlop={5}>
+            <Icon name="ListFilter" size={16} color={filtersOpen || selectedHostId || selectedLabel ? theme.colors.accent : theme.colors.foregroundMuted} />
+          </Pressable>}
+        </View>
+        {filtersOpen && <>
         {/* Host filter pills: wrap cleanly and scroll vertically when overflowing */}
         {hosts.length > 1 ? (
           <ScrollView
@@ -1999,6 +1679,7 @@ export function FocusSidebarView({
             </View>
           </ScrollView>
         ) : null}
+        </>}
         {/* Paseo-native SegmentedControl: By Time | By Project */}
         <PaseoSegmentedControl<SidebarGroupMode>
           value={groupMode}
@@ -2103,32 +1784,7 @@ export function FocusSidebarView({
                   </Pressable>
 
                   {!isCollapsed
-                    ? refs.map((ref) => (
-                        <WorkspaceRow
-                          key={ref.key}
-                          workspaceRef={ref}
-                          hostLabel={hostLabelById.get(ref.hostId) ?? ref.hostId}
-                          showHostChip={showHostChip}
-                          isActive={active.workspace?.key === ref.key}
-                          activeAgentKey={active.agent?.key ?? null}
-                          {...rowOptions(ref.key)}
-                          isCompactLayout={layout.compact}
-                          nowMs={nowMs}
-                          timeBasis={timeBasis}
-                          theme={theme}
-                          appearance={appearance}
-                          onOpenWorkspace={navigation.openWorkspace}
-                          onOpenAgent={navigation.openAgent}
-                          onTogglePin={(ws) => {
-                            void handleTogglePin(ws);
-                          }}
-                          onEditWorkspace={setEditingWs}
-                          onArchiveWorkspace={(ws) => {
-                            void handleArchive(ws);
-                          }}
-                          onOpenTouchActions={setTouchMenuWs}
-                        />
-                      ))
+                    ? refs.map(renderWorkspace)
                     : null}
                 </View>
               );
@@ -2140,8 +1796,7 @@ export function FocusSidebarView({
                   const projRef = projectRefByKey.get(rawProjKey);
                   const isCollapsed = !normalizedQuery && !tree.projects.includes(group.key);
                   const full = tree.full.includes(group.key);
-                  const rows = isCollapsed ? [] : previewRows(group.items, projectLimit, full || !!normalizedQuery,
-                    appearanceSettingsValues.followActive ? active.workspace?.key : null);
+                  const rows = full || normalizedQuery ? group.items : group.items.slice(0, projectLimit);
                   const firstWsHostId = group.items[0]?.hostId ?? projRef?.hostId ?? "";
                   const projHostLabel =
                     hostLabelById.get(firstWsHostId) ?? firstWsHostId;
@@ -2195,33 +1850,7 @@ export function FocusSidebarView({
                       )}
 
                       {!isCollapsed
-                        ? rows.map((ref) => (
-                            <WorkspaceRow
-                              key={ref.key}
-                              workspaceRef={ref}
-                              hostLabel={hostLabelById.get(ref.hostId) ?? ref.hostId}
-                              showHostChip={false}
-                              hideProjectName
-                              isActive={active.workspace?.key === ref.key}
-                              activeAgentKey={active.agent?.key ?? null}
-                              {...rowOptions(ref.key)}
-                              isCompactLayout={layout.compact}
-                              nowMs={nowMs}
-                              timeBasis={timeBasis}
-                              theme={theme}
-                              appearance={appearance}
-                              onOpenWorkspace={navigation.openWorkspace}
-                              onOpenAgent={navigation.openAgent}
-                              onTogglePin={(ws) => {
-                                void handleTogglePin(ws);
-                              }}
-                              onEditWorkspace={setEditingWs}
-                              onArchiveWorkspace={(ws) => {
-                                void handleArchive(ws);
-                              }}
-                              onOpenTouchActions={setTouchMenuWs}
-                            />
-                          ))
+                        ? rows.map(renderWorkspace)
                         : null}
                       {!isCollapsed && !normalizedQuery && group.items.length > projectLimit ? (
                         <Pressable onPress={() => tree.toggleFull(group.key)} style={{ paddingLeft: 24, paddingVertical: 6 }}>
@@ -2238,6 +1867,7 @@ export function FocusSidebarView({
         )}
       </ScrollView>
 
+      </View>
       {/* New Workspace Project Picker Modal */}
       <Modal
         title={t("newWorkspaceModalTitle")}
@@ -2347,6 +1977,7 @@ export function FocusSidebarView({
         <Modal.Content>
           {touchMenuWs ? (
             <View style={{ gap: 8 }}>
+              <Text style={{ color: theme.colors.foregroundMuted }}>{[hostLabelById.get(touchMenuWs.hostId), touchMenuWs.projectDisplayName, ...touchMenuWs.labels, formatRelativeTime(getWorkspaceActivityMs(touchMenuWs, timeBasis), nowMs, t("justNow"))].filter(Boolean).join(" · ")}</Text>
               <Pressable
                 onPress={() => {
                   const target = touchMenuWs;
@@ -2409,7 +2040,7 @@ export function FocusSidebarView({
                 onPress={() => {
                   const target = touchMenuWs;
                   setTouchMenuWs(null);
-                  void handleArchive(target);
+                  setArchiveTarget(target);
                 }}
                 style={{
                   flexDirection: "row",
@@ -2437,6 +2068,15 @@ export function FocusSidebarView({
         </Modal.Content>
       </Modal>
 
+      {archiveTarget && <Modal open title={t("archive")} onOpenChange={(open) => { if (!open) setArchiveTarget(null); }}>
+        <Modal.Content>
+          <Text style={{ color: theme.colors.foreground }}>{t("archiveWorkspacePrompt", { name: getWorkspaceDisplayTitle(archiveTarget) })}</Text>
+          <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: 20 }}>
+            <Pressable onPress={() => setArchiveTarget(null)}><Text style={{ color: theme.colors.foreground }}>{t("cancel")}</Text></Pressable>
+            <Pressable onPress={() => { setArchiveTarget(null); void handleArchive(archiveTarget); }}><Text style={{ color: theme.colors.statusDanger }}>{t("archive")}</Text></Pressable>
+          </View>
+        </Modal.Content>
+      </Modal>}
       {/* Bulk Archive Modal */}
       <Modal
         title={t("bulkModalTitle")}
