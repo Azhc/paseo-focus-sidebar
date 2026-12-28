@@ -2,7 +2,7 @@ import { defineRpc } from "@getpaseo/plugin";
 import { z } from "zod";
 
 /** Keep in sync with package.json. */
-export const PLUGIN_VERSION = "0.4.1";
+export const PLUGIN_VERSION = "0.4.2";
 
 /**
  * Answers "which host's plugin installation is rendering this sidebar?".

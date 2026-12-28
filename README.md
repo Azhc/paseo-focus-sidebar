@@ -15,8 +15,10 @@ A high-density, cross-host focus workspace sidebar plugin for [Paseo](https://pa
 - **Quick `+` New Workspace Picker**:
   - Click **`+`** in the top bar to search across all connected hosts' projects and open Paseo's native New Workspace screen pre-selected to any project (`navigation.openProject`).
 - **Compact Two-Line Virtualized Rows**:
-  - **Line 1**: Status indicator dot, single-line title, pin icon, desktop hover quick actions (**Pin/Unpin**, **Rename & Labels**, and two-step safe **Archive**; with a `…` / long-press action sheet on compact/mobile), and a chat count trigger (with a needs-input indicator when an agent requires permission).
+  - **Line 1**: Status indicator dot, single-line title, pin icon, desktop hover quick actions (**+ New chat**, **Pin/Unpin**, **Rename & Labels**, and two-step safe **Archive**; with a `…` / long-press action sheet on compact/mobile), and a chat count trigger (with a needs-input indicator when an agent requires permission).
   - **Line 2**: Host name, project name, custom labels, and relative activity time, tuned for WCAG AA contrast across light, dark, and pure-black themes.
+- **Quick New Chat in Workspace**:
+  - Click **`+`** on any workspace row hover bar, inside the Chat Picker header, or in the mobile action sheet to create and open a new child agent in that workspace (local or remote), with automatic pre-selection of the workspace's latest provider/model and optional title and initial prompt.
 - **Searchable Chat Picker, Chat Pinning & Stable Ordering**:
   - Click a workspace's chat count to open a dedicated **Chat Picker** (floating popover on desktop, full-height overlay on compact/mobile) with live search, status tabs (**All** / **Needs you** / **Running**, plus **Pinned** when pinned chats exist), and `FlatList` virtualization for 100+ conversations.
   - Pin important conversations via `agent.metadata` into a dedicated **Pinned** group (synced across devices).
