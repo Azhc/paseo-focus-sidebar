@@ -8,6 +8,8 @@ A high-density, cross-host focus workspace sidebar plugin for [Paseo](https://pa
 
 ## Features
 
+- **Top Recent Chats Section**:
+  - Collapsible **Recent chats** section at the top of the sidebar listing recent conversations across all visible workspaces and hosts (default 5; configurable `Hidden / 3 / 5 / 8 / 10` in settings), sorted by **Needs you → Running → Pinned → Recent** with stable anti-jump ordering and zero-jolt hover actions.
 - **Paseo-Native By Time / By Project Switcher**:
   - The device remembers your view. **By Time** puts live and pinned workspaces first.
   - **By Time mode**: Organizes remaining workspaces into **Today**, **Last 7 Days**, and **Older** (collapsed by default and auto-expanded when searching), with a **Clean up** modal for batch-archiving unpinned idle workspaces (`> 30 days` or all `Older`).
@@ -19,8 +21,9 @@ A high-density, cross-host focus workspace sidebar plugin for [Paseo](https://pa
   - **Line 2**: Host name, project name, custom labels, and relative activity time, tuned for WCAG AA contrast across light, dark, and pure-black themes.
 - **Quick New Chat in Workspace**:
   - Click **`+`** on any workspace row hover bar, inside the Chat Picker header, or in the mobile action sheet to create and open a new child agent in that workspace (local or remote), with automatic pre-selection of the workspace's latest provider/model and optional title and initial prompt.
-- **Searchable Chat Picker, Chat Pinning & Stable Ordering**:
-  - Click a workspace's chat count to open a dedicated **Chat Picker** (floating popover on desktop, full-height overlay on compact/mobile) with live search, status tabs (**All** / **Needs you** / **Running**, plus **Pinned** when pinned chats exist), and `FlatList` virtualization for 100+ conversations.
+- **Inline Workspace Chat Drawer & Searchable Chat Picker**:
+  - Click a workspace's chat count to expand a unified **inline chat drawer** showing its top 5 conversations (configurable from 1 to 10 in settings) with a continuous 1px thread guide and zero-jolt desktop hover action overlays.
+  - Click **View all N chats** in the drawer footer to open the full **Chat Picker** (floating popover on desktop, full-height overlay on compact/mobile) with live search, status tabs (**All** / **Needs you** / **Running**, plus **Pinned** when pinned chats exist), and `FlatList` virtualization for 100+ conversations.
   - Pin important conversations via `agent.metadata` into a dedicated **Pinned** group (synced across devices).
   - Chat order remains stable across read acknowledgements and only promotes a chat when a new turn starts.
   - On the rendering host, open chat tabs stay synced with Paseo with both an explicit **Archive** button (with confirmation) and a **×** button that invokes Paseo's native tab close action. On other hosts, recent chats are listed and × asks for confirmation before archiving the selected conversation and its child agents. If local layout data is unavailable, × leaves the conversation unchanged.
