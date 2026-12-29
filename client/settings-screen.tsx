@@ -23,6 +23,7 @@ import {
   type SidebarFontPreset,
   type SidebarFontSizeOption,
   type SidebarLabelStyle,
+  type SidebarRecentChatsLimit,
   type SidebarTextTone,
   type SidebarTimeBasis,
 } from "../shared/settings";
@@ -82,6 +83,22 @@ export function AppearanceSettingsControls({
     <View style={{ gap: 12 }}>
       <SettingsSection title={t("treeDisplay")}>
         <SettingsCard>
+          <SettingsSelect<SidebarRecentChatsLimit>
+            label={t("recentChatsLimit")}
+            value={values.recentChatsLimit}
+            disabled={disabled}
+            options={[
+              { label: t("recentChatsOff"), value: "0" },
+              { label: "3", value: "3" },
+              { label: "5", value: "5" },
+              { label: "8", value: "8" },
+              { label: "10", value: "10" },
+            ]}
+            onValueChange={(value) => void updateField("recentChatsLimit", value)}
+          />
+          <SettingsSelect label={t("workspaceChatLimit")} value={values.workspaceChatLimit} disabled={disabled}
+            options={Array.from({ length: 10 }, (_, i) => ({ label: String(i + 1), value: String(i + 1) }))}
+            onValueChange={(value) => void updateField("workspaceChatLimit", value)} />
           <SettingsSelect label={t("projectLimit")} value={values.projectLimit} disabled={disabled}
             options={Array.from({ length: 10 }, (_, i) => ({ label: String(i + 1), value: String(i + 1) }))}
             onValueChange={(value) => void updateField("projectLimit", value)} />

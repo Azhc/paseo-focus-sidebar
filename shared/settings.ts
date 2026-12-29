@@ -22,7 +22,12 @@ export type SidebarTimeBasis = (typeof TIME_BASIS_VALUES)[number];
 export const GROUP_MODE_VALUES = ["time", "project"] as const;
 export type SidebarGroupMode = (typeof GROUP_MODE_VALUES)[number];
 
+export const RECENT_CHATS_LIMIT_VALUES = ["0", "3", "5", "8", "10"] as const;
+export type SidebarRecentChatsLimit = (typeof RECENT_CHATS_LIMIT_VALUES)[number];
+
 export const appearanceSettingsSchema = z.object({
+  recentChatsLimit: z.enum(RECENT_CHATS_LIMIT_VALUES).catch("5").default("5"),
+  workspaceChatLimit: z.string().regex(/^(10|[1-9])$/).catch("5").default("5"),
   projectLimit: z.string().regex(/^(10|[1-9])$/).catch("3").default("3"),
   singleProject: z.boolean().default(true),
   followActive: z.boolean().default(true),
@@ -40,6 +45,8 @@ export const appearanceSettingsSchema = z.object({
 export type AppearanceSettings = z.infer<typeof appearanceSettingsSchema>;
 
 export const DEFAULT_APPEARANCE_SETTINGS: AppearanceSettings = {
+  recentChatsLimit: "5",
+  workspaceChatLimit: "5",
   projectLimit: "3",
   singleProject: true,
   followActive: true,
@@ -61,6 +68,7 @@ export const treeSettings = defineSettings({
   schema: z.object({
     collapsedBuckets: z.array(z.string()).default(["older"]),
     projects: z.array(z.string()).default([]),
+    workspaces: z.array(z.string()).default([]),
     full: z.array(z.string()).default([]),
     current: z.string().default(""),
   }),

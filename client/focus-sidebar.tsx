@@ -118,18 +118,32 @@ const S = StyleSheet.create({
   wsActionBtn: { alignItems: "center", justifyContent: "center", overflow: "hidden" },
   wsQuickBtn: { paddingHorizontal: 4, paddingVertical: 3, borderRadius: 4, alignItems: "center", justifyContent: "center" },
   wsQuickConfirmBtn: { paddingHorizontal: 5, paddingVertical: 2, borderRadius: 4, alignItems: "center", justifyContent: "center" },
+  wsDesktopOverlayActions: { position: "absolute", right: 6, bottom: 3, flexDirection: "row", alignItems: "center", gap: 2, paddingLeft: 8, paddingVertical: 1, borderRadius: 6 },
   wsCountPill: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 3, paddingHorizontal: 5.5, paddingVertical: 2, borderRadius: 99 },
   wsSubRow: { flexDirection: "row", alignItems: "center", gap: 5, paddingLeft: 18, paddingRight: 3 },
   wsTagWrap: { paddingHorizontal: 5, paddingVertical: 0.5, borderRadius: 4, flexShrink: 1, minWidth: 0 },
-  agentRowBase: { flexDirection: "row", alignItems: "center", marginHorizontal: 8, borderRadius: 7 },
+  agentRowBase: { position: "relative", flexDirection: "row", alignItems: "center", marginHorizontal: 8, borderRadius: 7 },
   agentBtnBase: { flexDirection: "row", alignItems: "center", flex: 1, minWidth: 0, gap: 8 },
   agentDotWrap: { width: 11, height: 11, marginLeft: -2, borderRadius: 99, alignItems: "center", justifyContent: "center", flexShrink: 0 },
   agentDot: { width: 5.5, height: 5.5, borderRadius: 99 },
   agentCloseCompact: { width: 28, height: 36, alignItems: "center", justifyContent: "center" },
-  agentCloseDesktop: { padding: 8 },
+  agentCloseDesktop: { width: 24, height: 26, alignItems: "center", justifyContent: "center" },
   agentActionCompact: { width: 28, height: 36, alignItems: "center", justifyContent: "center" },
-  agentActionDesktop: { width: 24, height: 28, alignItems: "center", justifyContent: "center" },
-  agentActionHidden: { width: 0, opacity: 0, overflow: "hidden" },
+  agentActionDesktop: { width: 24, height: 26, alignItems: "center", justifyContent: "center" },
+  agentDesktopOverlay: { position: "absolute", right: 3, top: 2, bottom: 2, flexDirection: "row", alignItems: "center", gap: 1, paddingLeft: 8, borderRadius: 6 },
+  agentDesktopHiddenX: { position: "absolute", right: 3, top: 2, bottom: 2, justifyContent: "center", opacity: 0 },
+  inlineDrawerOuter: { position: "relative", borderLeftWidth: 1, borderRightWidth: 1, paddingRight: 6, paddingVertical: 1.5 },
+  inlineDrawerFirst: { paddingTop: 5 },
+  inlineDrawerLastChat: { paddingBottom: 5 },
+  inlineDrawerBottom: { borderBottomWidth: 1, borderBottomLeftRadius: 10, borderBottomRightRadius: 10, paddingBottom: 6 },
+  inlineTreeRail: { position: "absolute", top: 0, width: 1 },
+  inlineMoreOuter: { borderLeftWidth: 1, borderRightWidth: 1, borderBottomWidth: 1, borderTopWidth: 1, borderBottomLeftRadius: 10, borderBottomRightRadius: 10, overflow: "hidden" },
+  inlineMoreBtn: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingRight: 11, paddingVertical: 6.5 },
+  recentCardBase: { position: "relative", marginHorizontal: 6, paddingLeft: 10, paddingRight: 6, paddingVertical: 4, borderRadius: 8, gap: 1 },
+  recentTopRow: { flexDirection: "row", alignItems: "center", gap: 2 },
+  recentSubRow: { flexDirection: "row", alignItems: "center", gap: 5, paddingLeft: 18, paddingRight: 4 },
+  recentDesktopOverlay: { position: "absolute", right: 4, top: 3, flexDirection: "row", alignItems: "center", gap: 1, paddingLeft: 8, borderRadius: 6 },
+  recentSectionDivider: { height: 1, marginHorizontal: 10, marginTop: 2, marginBottom: 8 },
   headerBox: { paddingHorizontal: 10, paddingVertical: 8, gap: 7, borderBottomWidth: 1 },
   iconBtn26: { width: 26, height: 26, borderRadius: 6, alignItems: "center", justifyContent: "center" },
   searchWrap: { flexDirection: "row", alignItems: "center", gap: 7, paddingLeft: 9, paddingRight: 5, borderRadius: 7, borderWidth: 1 },
@@ -176,6 +190,22 @@ function isLightHex(hexOrColor: string): boolean {
   const g = parseInt(m[1].slice(2, 4), 16);
   const b = parseInt(m[1].slice(4, 6), 16);
   return (r * 299 + g * 587 + b * 114) / 1000 > 150;
+}
+
+function blendHex(baseHex: string, overlayHex: string, alpha: number, fallback: string): string {
+  const a = /^#([0-9a-f]{6})$/i.exec(baseHex.trim());
+  const b = /^#([0-9a-f]{6})$/i.exec(overlayHex.trim());
+  if (!a || !b) return fallback;
+  const r = Math.round(
+    parseInt(a[1].slice(0, 2), 16) * (1 - alpha) + parseInt(b[1].slice(0, 2), 16) * alpha,
+  );
+  const g = Math.round(
+    parseInt(a[1].slice(2, 4), 16) * (1 - alpha) + parseInt(b[1].slice(2, 4), 16) * alpha,
+  );
+  const bl = Math.round(
+    parseInt(a[1].slice(4, 6), 16) * (1 - alpha) + parseInt(b[1].slice(4, 6), 16) * alpha,
+  );
+  return `rgb(${r}, ${g}, ${bl})`;
 }
 
 function getErrorMessage(err: unknown): string {
@@ -385,10 +415,24 @@ interface SidebarThemeTokens {
   newWsBg: string;
   wsActiveBg: string;
   wsHoverBg: string;
+  wsActiveSolidBg: string;
+  wsHoverSolidBg: string;
+  wsExpandedHeaderBg: string;
+  wsExpandedHeaderHoverBg: string;
+  wsExpandedHoverSolidBg: string;
+  wsDrawerBg: string;
+  wsGroupBorder: string;
+  treeGuideColor: string;
   wsCountPillBg: string;
   wsTagBg: string;
   agentActiveBg: string;
   agentHoverBg: string;
+  agentActiveSolidBg: string;
+  agentHoverSolidBg: string;
+  inlineAgentActiveSolidBg: string;
+  inlineAgentHoverSolidBg: string;
+  pickerActiveSolidBg: string;
+  pickerHoverSolidBg: string;
   panelBg: string;
   panelBorder: string;
   pickerSearchBg: string;
@@ -415,6 +459,8 @@ interface SidebarThemeTokens {
   wsConfirmDangerText: TextStyle;
   agentTitleNormal: TextStyle;
   agentTitleActive: TextStyle;
+  inlineAgentTitleNormal: TextStyle;
+  inlineAgentTitleActive: TextStyle;
   agentMetaTime: TextStyle;
   agentMetaStatusBase: TextStyle;
 }
@@ -444,6 +490,15 @@ function buildSidebarThemeTokens(theme: PluginTheme, appearance: ResolvedAppeara
   } else if (isLight) {
     panelBg = c.surface0;
   }
+  const sidebarBaseHex = isPureBlack ? "#0f1012" : c.surface0;
+  const wsActiveAlpha = isLight ? 0.065 : 0.06;
+  const wsExpandedHeaderAlpha = isLight ? 0.036 : 0.04;
+  const wsExpandedHoverAlpha = isLight ? 0.052 : 0.054;
+  const wsDrawerAlpha = isLight ? 0.015 : 0.018;
+  const agentActiveAlpha = isLight ? 0.065 : 0.07;
+  const agentHoverAlpha = isLight ? 0.038 : 0.04;
+  const inlineActiveCompositeAlpha = wsDrawerAlpha + (1 - wsDrawerAlpha) * agentActiveAlpha;
+  const inlineHoverCompositeAlpha = wsDrawerAlpha + (1 - wsDrawerAlpha) * agentHoverAlpha;
 
   return {
     isLight,
@@ -455,12 +510,36 @@ function buildSidebarThemeTokens(theme: PluginTheme, appearance: ResolvedAppeara
     searchBorderFocus: withAlpha(c.foreground, 0.22, c.border),
     filterActiveBg: withAlpha(c.foreground, isLight ? 0.09 : 0.12, c.surface2),
     newWsBg: withAlpha(c.foreground, isLight ? 0.065 : 0.075, c.surface2),
-    wsActiveBg: withAlpha(c.foreground, isLight ? 0.065 : 0.06, c.surface2),
+    wsActiveBg: withAlpha(c.foreground, wsActiveAlpha, c.surface2),
     wsHoverBg: withAlpha(c.foreground, 0.038, c.surface1),
+    wsActiveSolidBg: blendHex(sidebarBaseHex, c.foreground, wsActiveAlpha, c.surface2),
+    wsHoverSolidBg: blendHex(sidebarBaseHex, c.foreground, 0.038, c.surface1),
+    wsExpandedHeaderBg: withAlpha(c.foreground, wsExpandedHeaderAlpha, c.surface1),
+    wsExpandedHeaderHoverBg: withAlpha(c.foreground, wsExpandedHoverAlpha, c.surface2),
+    wsExpandedHoverSolidBg: blendHex(sidebarBaseHex, c.foreground, wsExpandedHoverAlpha, c.surface2),
+    wsDrawerBg: withAlpha(c.foreground, wsDrawerAlpha, c.surface1),
+    wsGroupBorder: withAlpha(c.foreground, isLight ? 0.1 : 0.085, c.border),
+    treeGuideColor: withAlpha(c.foreground, isLight ? 0.11 : 0.1, c.border),
     wsCountPillBg: withAlpha(c.foreground, 0.055, c.surface2),
     wsTagBg: withAlpha(c.foreground, isLight ? 0.055 : 0.06, c.surface2),
-    agentActiveBg: withAlpha(c.foreground, isLight ? 0.065 : 0.07, c.surface2),
-    agentHoverBg: withAlpha(c.foreground, isLight ? 0.038 : 0.04, c.surface1),
+    agentActiveBg: withAlpha(c.foreground, agentActiveAlpha, c.surface2),
+    agentHoverBg: withAlpha(c.foreground, agentHoverAlpha, c.surface1),
+    agentActiveSolidBg: blendHex(sidebarBaseHex, c.foreground, agentActiveAlpha, c.surface2),
+    agentHoverSolidBg: blendHex(sidebarBaseHex, c.foreground, agentHoverAlpha, c.surface1),
+    inlineAgentActiveSolidBg: blendHex(
+      sidebarBaseHex,
+      c.foreground,
+      inlineActiveCompositeAlpha,
+      c.surface2,
+    ),
+    inlineAgentHoverSolidBg: blendHex(
+      sidebarBaseHex,
+      c.foreground,
+      inlineHoverCompositeAlpha,
+      c.surface1,
+    ),
+    pickerActiveSolidBg: blendHex(panelBg, c.foreground, agentActiveAlpha, c.surface2),
+    pickerHoverSolidBg: blendHex(panelBg, c.foreground, agentHoverAlpha, c.surface1),
     panelBg,
     panelBorder: withAlpha(c.foreground, isLight ? 0.12 : 0.11, c.border),
     pickerSearchBg: withAlpha(c.foreground, isLight ? 0.045 : 0.05, c.surface2),
@@ -529,6 +608,22 @@ function buildSidebarThemeTokens(theme: PluginTheme, appearance: ResolvedAppeara
       opacity: appearance.titleActiveOpacity,
       fontWeight: "600",
     },
+    inlineAgentTitleNormal: {
+      flex: 1,
+      fontSize: appearance.subFontSize,
+      fontFamily: appearance.fontFamily,
+      color: c.foreground,
+      opacity: Math.min(1, appearance.titleOpacity + 0.03),
+      fontWeight: "400",
+    },
+    inlineAgentTitleActive: {
+      flex: 1,
+      fontSize: appearance.subFontSize,
+      fontFamily: appearance.fontFamily,
+      color: c.foreground,
+      opacity: appearance.titleActiveOpacity,
+      fontWeight: "600",
+    },
     agentMetaTime: {
       fontSize: appearance.metaFontSize - 0.5,
       fontFamily: appearance.fontFamily,
@@ -561,6 +656,7 @@ interface AgentRowStrings {
   unpinChat: string;
   archiveChat: string;
   archiveChatWarning: string;
+  formatArchiveChatWarning: (host: string) => string;
   toastChatPinned: string;
   toastChatUnpinned: string;
   toastChatArchived: string;
@@ -570,6 +666,12 @@ interface AgentRowStrings {
 type TranslateFn = ReturnType<typeof useTranslation<typeof messages.resources.en>>["t"];
 
 function useStableAgentStrings(t: TranslateFn, host: string): AgentRowStrings {
+  const tRef = useRef(t);
+  tRef.current = t;
+  const formatArchiveChatWarning = useCallback(
+    (h: string) => tRef.current("archiveChatWarning", { host: h }),
+    [],
+  );
   const ref = useRef<AgentRowStrings | null>(null);
   const next: AgentRowStrings = {
     justNow: t("justNow"),
@@ -583,6 +685,7 @@ function useStableAgentStrings(t: TranslateFn, host: string): AgentRowStrings {
     unpinChat: t("unpinChat"),
     archiveChat: t("archiveChat"),
     archiveChatWarning: t("archiveChatWarning", { host }),
+    formatArchiveChatWarning,
     toastChatPinned: t("toastChatPinned"),
     toastChatUnpinned: t("toastChatUnpinned"),
     toastChatArchived: t("toastChatArchived"),
@@ -685,6 +788,14 @@ function useStableWorkspaceStrings(t: TranslateFn): WorkspaceRowStrings {
 interface AgentSubRowProps {
   rowHeight: number;
   compact: boolean;
+  indented?: boolean;
+  isDrawerFirst?: boolean;
+  isLastChat?: boolean;
+  isDrawerLast?: boolean;
+  drawerMarginHorizontal?: number;
+  drawerRailLeft?: number;
+  spacerAfter?: boolean;
+  warningHost?: string;
   agentRef: AgentRef;
   selectionStore: SelectionStore;
   nowMs: number;
@@ -702,6 +813,14 @@ interface AgentSubRowProps {
 const AgentSubRow = memo(function AgentSubRow({
   compact,
   rowHeight,
+  indented,
+  isDrawerFirst,
+  isLastChat,
+  isDrawerLast,
+  drawerMarginHorizontal = 6,
+  drawerRailLeft = 14,
+  spacerAfter,
+  warningHost,
   agentRef,
   selectionStore,
   nowMs,
@@ -775,7 +894,8 @@ const AgentSubRow = memo(function AgentSubRow({
     statusText = strings.statusAttention;
   }
 
-  const showActions = hovered || focused || compact || !IS_WEB;
+  const desktopHoverMode = IS_WEB && !compact;
+  const showActions = hovered || focused || !desktopHoverMode;
   const metaText = statusText || rel;
 
   const webHoverProps = IS_WEB
@@ -792,16 +912,30 @@ const AgentSubRow = memo(function AgentSubRow({
     agentRowBg = tokens.agentHoverBg;
   }
 
-  const secondaryActionStyle = compact || !IS_WEB
-    ? S.agentActionCompact
-    : showActions
-      ? S.agentActionDesktop
-      : S.agentActionHidden;
+  const desktopOverlayBg = indented
+    ? isActive
+      ? tokens.inlineAgentActiveSolidBg
+      : tokens.inlineAgentHoverSolidBg
+    : isActive
+      ? tokens.pickerActiveSolidBg
+      : tokens.pickerHoverSolidBg;
 
-  return (
+  const titleStyle = indented
+    ? isActive
+      ? tokens.inlineAgentTitleActive
+      : tokens.inlineAgentTitleNormal
+    : isActive
+      ? tokens.agentTitleActive
+      : tokens.agentTitleNormal;
+
+  const rowEl = (
     <View
       {...webHoverProps}
-      style={[S.agentRowBase, { height: rowHeight, backgroundColor: agentRowBg }]}
+      style={[
+        S.agentRowBase,
+        indented ? { marginHorizontal: 0 } : null,
+        { height: rowHeight, backgroundColor: agentRowBg },
+      ]}
     >
       <Pressable
         accessibilityRole="button"
@@ -832,11 +966,11 @@ const AgentSubRow = memo(function AgentSubRow({
         </View>
         <Text
           numberOfLines={1}
-          style={isActive ? tokens.agentTitleActive : tokens.agentTitleNormal}
+          style={titleStyle}
         >
           {title}
         </Text>
-        {isPinned && !showActions ? (
+        {isPinned ? (
           <Icon name="Pin" size={11} color={theme.colors.foregroundMuted} />
         ) : null}
         {metaText ? (
@@ -844,56 +978,115 @@ const AgentSubRow = memo(function AgentSubRow({
             numberOfLines={1}
             style={
               statusText
-                ? [tokens.agentMetaStatusBase, { color: dotColor }]
-                : tokens.agentMetaTime
+                ? [tokens.agentMetaStatusBase, { color: dotColor, paddingRight: desktopHoverMode ? 4 : 0 }]
+                : [tokens.agentMetaTime, { paddingRight: desktopHoverMode ? 4 : 0 }]
             }
           >
             {metaText}
           </Text>
         ) : null}
       </Pressable>
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel={isPinned ? strings.unpinChat : strings.pinChat}
-        disabled={busy}
-        onFocus={() => setFocused(true)}
-        onBlur={() => setFocused(false)}
-        style={secondaryActionStyle}
-        onPress={() => void handlePinPress()}
-      >
-        <Icon
-          name={isPinned ? "PinOff" : "Pin"}
-          size={12.5}
-          color={isPinned ? theme.colors.statusWarning : theme.colors.foregroundMuted}
-        />
-      </Pressable>
-      {onCloseTab ? (
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={strings.archiveChat}
-          disabled={busy}
-          onFocus={() => setFocused(true)}
-          onBlur={() => setFocused(false)}
-          style={secondaryActionStyle}
-          onPress={() => void requestArchive(false, true)}
-        >
-          <Icon name="Archive" size={12.5} color={theme.colors.foregroundMuted} />
-        </Pressable>
-      ) : null}
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel={onCloseTab ? strings.closeChat : strings.archiveChat}
-        disabled={busy}
-        onFocus={() => setFocused(true)}
-        onBlur={() => setFocused(false)}
-        style={[
-          compact ? S.agentCloseCompact : S.agentCloseDesktop,
-          { opacity: showActions ? 1 : 0 },
-        ]}
-        onPress={() => (onCloseTab ? onCloseTab(agentRef) : void requestArchive(false, false))}
-      >
-        <Icon name="X" size={13} color={theme.colors.foregroundMuted} />
-      </Pressable>
+      {desktopHoverMode ? (
+        showActions ? (
+          <View style={[S.agentDesktopOverlay, { backgroundColor: desktopOverlayBg }]}>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={isPinned ? strings.unpinChat : strings.pinChat}
+              disabled={busy}
+              onFocus={() => setFocused(true)}
+              onBlur={() => setFocused(false)}
+              style={S.agentActionDesktop}
+              onPress={() => void handlePinPress()}
+            >
+              <Icon
+                name={isPinned ? "PinOff" : "Pin"}
+                size={12.5}
+                color={isPinned ? theme.colors.statusWarning : theme.colors.foregroundMuted}
+              />
+            </Pressable>
+            {onCloseTab ? (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={strings.archiveChat}
+                disabled={busy}
+                onFocus={() => setFocused(true)}
+                onBlur={() => setFocused(false)}
+                style={S.agentActionDesktop}
+                onPress={() => void requestArchive(false, true)}
+              >
+                <Icon name="Archive" size={12.5} color={theme.colors.foregroundMuted} />
+              </Pressable>
+            ) : null}
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={onCloseTab ? strings.closeChat : strings.archiveChat}
+              disabled={busy}
+              onFocus={() => setFocused(true)}
+              onBlur={() => setFocused(false)}
+              style={S.agentCloseDesktop}
+              onPress={() => (onCloseTab ? onCloseTab(agentRef) : void requestArchive(false, false))}
+            >
+              <Icon name="X" size={13} color={theme.colors.foregroundMuted} />
+            </Pressable>
+          </View>
+        ) : (
+          <View style={S.agentDesktopHiddenX}>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={onCloseTab ? strings.closeChat : strings.archiveChat}
+              disabled={busy}
+              onFocus={() => setFocused(true)}
+              onBlur={() => setFocused(false)}
+              style={S.agentCloseDesktop}
+              onPress={() => (onCloseTab ? onCloseTab(agentRef) : void requestArchive(false, false))}
+            >
+              <Icon name="X" size={13} color={theme.colors.foregroundMuted} />
+            </Pressable>
+          </View>
+        )
+      ) : (
+        <>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={isPinned ? strings.unpinChat : strings.pinChat}
+            disabled={busy}
+            onFocus={() => setFocused(true)}
+            onBlur={() => setFocused(false)}
+            style={S.agentActionCompact}
+            onPress={() => void handlePinPress()}
+          >
+            <Icon
+              name={isPinned ? "PinOff" : "Pin"}
+              size={12.5}
+              color={isPinned ? theme.colors.statusWarning : theme.colors.foregroundMuted}
+            />
+          </Pressable>
+          {onCloseTab ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={strings.archiveChat}
+              disabled={busy}
+              onFocus={() => setFocused(true)}
+              onBlur={() => setFocused(false)}
+              style={S.agentActionCompact}
+              onPress={() => void requestArchive(false, true)}
+            >
+              <Icon name="Archive" size={12.5} color={theme.colors.foregroundMuted} />
+            </Pressable>
+          ) : null}
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={onCloseTab ? strings.closeChat : strings.archiveChat}
+            disabled={busy}
+            onFocus={() => setFocused(true)}
+            onBlur={() => setFocused(false)}
+            style={S.agentCloseCompact}
+            onPress={() => (onCloseTab ? onCloseTab(agentRef) : void requestArchive(false, false))}
+          >
+            <Icon name="X" size={13} color={theme.colors.foregroundMuted} />
+          </Pressable>
+        </>
+      )}
       {confirm && (
         <Modal
           open
@@ -905,7 +1098,7 @@ const AgentSubRow = memo(function AgentSubRow({
           <Modal.Content>
             <Text style={{ color: theme.colors.foreground }}>{title}</Text>
             <Text style={{ color: theme.colors.foregroundMuted, marginVertical: 12 }}>
-              {strings.archiveChatWarning}
+              {warningHost ? strings.formatArchiveChatWarning(warningHost) : strings.archiveChatWarning}
             </Text>
             <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: 20 }}>
               <Pressable disabled={busy} onPress={() => setConfirm(false)}>
@@ -920,6 +1113,433 @@ const AgentSubRow = memo(function AgentSubRow({
       )}
     </View>
   );
+
+  if (!indented) return rowEl;
+  return (
+    <View
+      style={[
+        S.inlineDrawerOuter,
+        {
+          marginHorizontal: drawerMarginHorizontal,
+          paddingLeft: drawerRailLeft + 7,
+          backgroundColor: tokens.wsDrawerBg,
+          borderColor: tokens.wsGroupBorder,
+        },
+        isDrawerFirst ? S.inlineDrawerFirst : null,
+        isLastChat && !isDrawerLast ? S.inlineDrawerLastChat : null,
+        isDrawerLast ? S.inlineDrawerBottom : null,
+        isDrawerLast ? { marginBottom: spacerAfter ? 12 : 8 } : null,
+      ]}
+    >
+      <View
+        pointerEvents="none"
+        style={[
+          S.inlineTreeRail,
+          {
+            left: drawerRailLeft,
+            bottom: isLastChat ? 9 : 0,
+            backgroundColor: tokens.treeGuideColor,
+          },
+        ]}
+      />
+      {rowEl}
+    </View>
+  );
+});
+
+// ---------------------------------------------------------------------------
+// RecentChatRow: top-level cross-workspace recent chat shortcut row.
+// ---------------------------------------------------------------------------
+const RecentChatRow = memo(function RecentChatRow({
+  agentRef,
+  workspaceRef,
+  host,
+  showHostChip,
+  compact,
+  spacerAfter,
+  selectionStore,
+  nowMs,
+  theme,
+  tokens,
+  strings,
+  onCloseTab,
+  onTogglePin,
+  onCheckRemoteArchive,
+  onArchiveAgent,
+  onSelect,
+}: {
+  agentRef: AgentRef;
+  workspaceRef: WorkspaceRef;
+  host: string;
+  showHostChip: boolean;
+  compact: boolean;
+  spacerAfter?: boolean;
+  selectionStore: SelectionStore;
+  nowMs: number;
+  theme: PluginTheme;
+  tokens: SidebarThemeTokens;
+  strings: AgentRowStrings;
+  onCloseTab?: (ref: AgentRef) => void;
+  onTogglePin: (ref: AgentRef, currentlyPinned: boolean) => Promise<void>;
+  onCheckRemoteArchive: (ref: AgentRef) => boolean;
+  onArchiveAgent: (ref: AgentRef) => Promise<boolean>;
+  onSelect: (ref: AgentRef) => void;
+}) {
+  const agent = useAgent(agentRef);
+  const wsTitle = useWorkspace(workspaceRef, (ws) => getWorkspaceDisplayTitle(ws));
+  const isActive = useSelectionFlag(selectionStore, "activeAgent", agentRef.key);
+  const [hovered, setHovered] = useState(false);
+  const [focused, setFocused] = useState(false);
+  const [confirm, setConfirm] = useState(false);
+  const [busy, setBusy] = useState(false);
+
+  if (!agent) return null;
+
+  const isPinned = Boolean(getAgentPinnedAt(agent));
+  const dotColor = getAgentDotColor(agent, theme);
+  const title = getAgentDisplayTitle(agent);
+  const lastMs = Date.parse(agent.lastActivityAt) || 0;
+  const rel = formatRelativeTime(lastMs, nowMs, strings.justNow);
+
+  let statusText = "";
+  if (agent.status === "error" || agent.attentionReason === "error") {
+    statusText = strings.statusFailed;
+  } else if (agent.attentionReason === "permission") {
+    statusText = strings.statusNeedsInput;
+  } else if (agent.status === "running" || agent.status === "initializing") {
+    statusText = strings.statusRunning;
+  } else if (agent.requiresAttention && agent.attentionReason === "finished") {
+    statusText = strings.statusAttention;
+  }
+
+  const desktopHoverMode = IS_WEB && !compact;
+  const showActions = hovered || focused || !desktopHoverMode;
+  const metaText = statusText || rel;
+
+  async function requestArchive(confirmed: boolean, isExplicitLocalArchive: boolean) {
+    if (busy) return;
+    if (!confirmed) {
+      if (isExplicitLocalArchive || onCheckRemoteArchive(agentRef)) {
+        setConfirm(true);
+      }
+      return;
+    }
+    setBusy(true);
+    try {
+      const ok = await onArchiveAgent(agentRef);
+      if (ok) setConfirm(false);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handlePinPress() {
+    if (busy) return;
+    setBusy(true);
+    try {
+      await onTogglePin(agentRef, isPinned);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  let rowBg = "transparent";
+  if (isActive) {
+    rowBg = tokens.agentActiveBg;
+  } else if (hovered) {
+    rowBg = tokens.agentHoverBg;
+  }
+  const desktopOverlayBg = isActive ? tokens.agentActiveSolidBg : tokens.agentHoverSolidBg;
+
+  return (
+    <View>
+      <View
+        {...(IS_WEB ? { onMouseEnter: () => setHovered(true), onMouseLeave: () => setHovered(false) } : {})}
+        style={[
+          S.recentCardBase,
+          {
+            marginBottom: spacerAfter ? 6 : 2,
+            backgroundColor: rowBg,
+          },
+        ]}
+      >
+        <View style={S.recentTopRow}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={title}
+            accessibilityState={{ selected: isActive }}
+            onPress={() => onSelect(agentRef)}
+            style={[S.wsTitleBtn, compact ? S.minH36 : S.minH24, WS_TITLE_BTN_INLINE]}
+          >
+            <View
+              style={[
+                S.agentDotWrap,
+                {
+                  backgroundColor: statusText
+                    ? withAlpha(dotColor, tokens.isLight ? 0.16 : 0.22, "transparent")
+                    : "transparent",
+                },
+              ]}
+            >
+              <View
+                style={[
+                  S.agentDot,
+                  {
+                    backgroundColor: dotColor,
+                    opacity: statusText ? 0.96 : 0.34,
+                  },
+                ]}
+              />
+            </View>
+            <Text
+              numberOfLines={1}
+              style={isActive ? tokens.agentTitleActive : tokens.agentTitleNormal}
+            >
+              {title}
+            </Text>
+            {isPinned ? (
+              <Icon name="Pin" size={11} color={theme.colors.foregroundMuted} />
+            ) : null}
+            {metaText && desktopHoverMode ? (
+              <Text
+                numberOfLines={1}
+                style={
+                  statusText
+                    ? [tokens.agentMetaStatusBase, { color: dotColor, paddingRight: 4 }]
+                    : [tokens.agentMetaTime, { paddingRight: 4 }]
+                }
+              >
+                {metaText}
+              </Text>
+            ) : null}
+          </Pressable>
+          {!desktopHoverMode ? (
+            <>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={isPinned ? strings.unpinChat : strings.pinChat}
+                disabled={busy}
+                onFocus={() => setFocused(true)}
+                onBlur={() => setFocused(false)}
+                style={S.agentActionCompact}
+                onPress={() => void handlePinPress()}
+              >
+                <Icon
+                  name={isPinned ? "PinOff" : "Pin"}
+                  size={12.5}
+                  color={isPinned ? theme.colors.statusWarning : theme.colors.foregroundMuted}
+                />
+              </Pressable>
+              {onCloseTab ? (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={strings.archiveChat}
+                  disabled={busy}
+                  onFocus={() => setFocused(true)}
+                  onBlur={() => setFocused(false)}
+                  style={S.agentActionCompact}
+                  onPress={() => void requestArchive(false, true)}
+                >
+                  <Icon name="Archive" size={12.5} color={theme.colors.foregroundMuted} />
+                </Pressable>
+              ) : null}
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={onCloseTab ? strings.closeChat : strings.archiveChat}
+                disabled={busy}
+                onFocus={() => setFocused(true)}
+                onBlur={() => setFocused(false)}
+                style={S.agentActionCompact}
+                onPress={() => (onCloseTab ? onCloseTab(agentRef) : void requestArchive(false, false))}
+              >
+                <Icon name="X" size={13} color={theme.colors.foregroundMuted} />
+              </Pressable>
+            </>
+          ) : null}
+        </View>
+        <Pressable
+          onPress={() => onSelect(agentRef)}
+          accessible={false}
+          focusable={false}
+          style={S.recentSubRow}
+        >
+          {wsTitle ? (
+            <Text numberOfLines={1} style={tokens.wsProjectText}>
+              {wsTitle}
+            </Text>
+          ) : null}
+          {showHostChip && host ? (
+            <>
+              {wsTitle ? <Text style={tokens.wsSepText}>·</Text> : null}
+              <Text numberOfLines={1} style={tokens.wsHostText}>
+                {host}
+              </Text>
+            </>
+          ) : null}
+          {metaText && !desktopHoverMode ? (
+            <Text
+              numberOfLines={1}
+              style={
+                statusText
+                  ? [tokens.agentMetaStatusBase, { color: dotColor, marginLeft: "auto" }]
+                  : [tokens.agentMetaTime, { marginLeft: "auto" }]
+              }
+            >
+              {metaText}
+            </Text>
+          ) : null}
+        </Pressable>
+        {desktopHoverMode && showActions ? (
+          <View style={[S.recentDesktopOverlay, { backgroundColor: desktopOverlayBg }]}>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={isPinned ? strings.unpinChat : strings.pinChat}
+              disabled={busy}
+              onFocus={() => setFocused(true)}
+              onBlur={() => setFocused(false)}
+              style={S.agentActionDesktop}
+              onPress={() => void handlePinPress()}
+            >
+              <Icon
+                name={isPinned ? "PinOff" : "Pin"}
+                size={12.5}
+                color={isPinned ? theme.colors.statusWarning : theme.colors.foregroundMuted}
+              />
+            </Pressable>
+            {onCloseTab ? (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={strings.archiveChat}
+                disabled={busy}
+                onFocus={() => setFocused(true)}
+                onBlur={() => setFocused(false)}
+                style={S.agentActionDesktop}
+                onPress={() => void requestArchive(false, true)}
+              >
+                <Icon name="Archive" size={12.5} color={theme.colors.foregroundMuted} />
+              </Pressable>
+            ) : null}
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={onCloseTab ? strings.closeChat : strings.archiveChat}
+              disabled={busy}
+              onFocus={() => setFocused(true)}
+              onBlur={() => setFocused(false)}
+              style={S.agentCloseDesktop}
+              onPress={() => (onCloseTab ? onCloseTab(agentRef) : void requestArchive(false, false))}
+            >
+              <Icon name="X" size={13} color={theme.colors.foregroundMuted} />
+            </Pressable>
+          </View>
+        ) : null}
+        {confirm && (
+          <Modal
+            open
+            title={strings.archiveChat}
+            onOpenChange={(open) => {
+              if (!busy) setConfirm(open);
+            }}
+          >
+            <Modal.Content>
+              <Text style={{ color: theme.colors.foreground }}>{title}</Text>
+              <Text style={{ color: theme.colors.foregroundMuted, marginVertical: 12 }}>
+                {strings.formatArchiveChatWarning(host)}
+              </Text>
+              <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: 20 }}>
+                <Pressable disabled={busy} onPress={() => setConfirm(false)}>
+                  <Text style={{ color: theme.colors.foreground }}>{strings.cancel}</Text>
+                </Pressable>
+                <Pressable disabled={busy} onPress={() => void requestArchive(true, Boolean(onCloseTab))}>
+                  <Text style={{ color: theme.colors.statusDanger }}>{strings.archiveChat}</Text>
+                </Pressable>
+              </View>
+            </Modal.Content>
+          </Modal>
+        )}
+      </View>
+      {spacerAfter ? (
+        <View style={[S.recentSectionDivider, { backgroundColor: tokens.softBorder }]} />
+      ) : null}
+    </View>
+  );
+});
+
+// ---------------------------------------------------------------------------
+// InlineMoreChatsRow: opens the full ChatPicker popover/overlay when > N chats.
+// ---------------------------------------------------------------------------
+const InlineMoreChatsRow = memo(function InlineMoreChatsRow({
+  workspaceRef,
+  label,
+  compact,
+  drawerMarginHorizontal = 6,
+  drawerRailLeft = 14,
+  spacerAfter,
+  theme,
+  tokens,
+  onOpenChats,
+}: {
+  workspaceRef: WorkspaceRef;
+  label: string;
+  compact: boolean;
+  drawerMarginHorizontal?: number;
+  drawerRailLeft?: number;
+  spacerAfter?: boolean;
+  theme: PluginTheme;
+  tokens: SidebarThemeTokens;
+  onOpenChats: (ref: WorkspaceRef, x: number, y: number) => void;
+}) {
+  const [hovered, setHovered] = useState(false);
+  const anchor = useRef<View>(null);
+
+  const handlePress = () => {
+    if (compact || !anchor.current?.measureInWindow) {
+      onOpenChats(workspaceRef, 0, 0);
+      return;
+    }
+    anchor.current.measureInWindow((x, y, width) => onOpenChats(workspaceRef, x + width, y));
+  };
+
+  return (
+    <View
+      ref={anchor}
+      collapsable={false}
+      style={[
+        S.inlineMoreOuter,
+        {
+          marginHorizontal: drawerMarginHorizontal,
+          backgroundColor: tokens.wsDrawerBg,
+          borderColor: tokens.wsGroupBorder,
+          borderTopColor: tokens.dividerColor,
+          marginBottom: spacerAfter ? 12 : 8,
+        },
+      ]}
+    >
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={label}
+        onPress={handlePress}
+        {...(IS_WEB ? { onMouseEnter: () => setHovered(true), onMouseLeave: () => setHovered(false) } : {})}
+        style={[
+          S.inlineMoreBtn,
+          {
+            paddingLeft: drawerRailLeft + 15,
+            backgroundColor: hovered ? tokens.agentHoverBg : "transparent",
+          },
+        ]}
+      >
+        <Text
+          style={
+            hovered
+              ? [tokens.wsDetailText, { opacity: Math.min(1, (tokens.wsDetailText.opacity as number) + 0.22) }]
+              : tokens.wsDetailText
+          }
+        >
+          {label}
+        </Text>
+        <Icon name="ChevronRight" size={11.5} color={theme.colors.foregroundMuted} />
+      </Pressable>
+    </View>
+  );
 });
 
 // ---------------------------------------------------------------------------
@@ -932,6 +1552,7 @@ interface WorkspaceRowProps {
   selectionStore: SelectionStore;
   count: number;
   needsPermission: boolean;
+  isExpanded: boolean;
   host: string;
   showProject: boolean;
   nowMs: number;
@@ -943,7 +1564,7 @@ interface WorkspaceRowProps {
   tokens: SidebarThemeTokens;
   strings: WorkspaceRowStrings;
   onOpenWorkspace: (ref: WorkspaceRef) => void;
-  onChats: (ref: WorkspaceRef, x: number, y: number) => void;
+  onToggleChats: (wsKey: string) => void;
   onNewChat: (ws: PluginWorkspaceSnapshot) => void;
   onTogglePin: (ws: PluginWorkspaceSnapshot) => void;
   onEdit: (ws: PluginWorkspaceSnapshot) => void;
@@ -956,6 +1577,7 @@ const WorkspaceRow = memo(function WorkspaceRow({
   selectionStore,
   count,
   needsPermission,
+  isExpanded,
   host,
   showProject,
   nowMs,
@@ -967,7 +1589,7 @@ const WorkspaceRow = memo(function WorkspaceRow({
   tokens,
   strings,
   onOpenWorkspace,
-  onChats,
+  onToggleChats,
   onNewChat,
   onTogglePin,
   onEdit,
@@ -999,7 +1621,7 @@ const WorkspaceRow = memo(function WorkspaceRow({
   const desktopInlineActions = IS_WEB && !compact;
   const showDesktopActions = desktopInlineActions && (hovered || actionsFocused || confirmingArchive);
   const showCompactActions = !desktopInlineActions && (actionsFocused || (compact && highlighted) || !IS_WEB);
-  const showCountPill = selected || hovered;
+  const showCountPill = selected || isExpanded || hovered;
   const project = showProject ? ws.projectDisplayName : "";
   const [firstLabel] = ws.labels;
   const relativeTime = formatRelativeTime(getWorkspaceActivityMs(ws, timeBasis), nowMs, strings.justNow);
@@ -1008,12 +1630,17 @@ const WorkspaceRow = memo(function WorkspaceRow({
     .join(" · ");
   const muted = colors.foregroundMuted;
 
-  let rowBg = "transparent";
+  let rowBg = isExpanded ? tokens.wsExpandedHeaderBg : "transparent";
   if (highlighted) {
     rowBg = tokens.wsActiveBg;
   } else if (hovered) {
-    rowBg = tokens.wsHoverBg;
+    rowBg = isExpanded ? tokens.wsExpandedHeaderHoverBg : tokens.wsHoverBg;
   }
+  const desktopOverlayBg = highlighted
+    ? tokens.wsActiveSolidBg
+    : isExpanded
+      ? tokens.wsExpandedHoverSolidBg
+      : tokens.wsHoverSolidBg;
 
   const handleArchivePress = () => {
     if (!confirmingArchive) {
@@ -1029,12 +1656,8 @@ const WorkspaceRow = memo(function WorkspaceRow({
     onArchive(ws);
   };
 
-  const openChats = () => {
-    if (compact || !anchor.current?.measureInWindow) {
-      onChats(workspaceRef, 0, 0);
-      return;
-    }
-    anchor.current.measureInWindow((x, y, width) => onChats(workspaceRef, x + width, y));
+  const toggleChats = () => {
+    onToggleChats(workspaceRef.key);
   };
 
   const minHStyle = compact ? S.minH36 : S.minH24;
@@ -1046,7 +1669,23 @@ const WorkspaceRow = memo(function WorkspaceRow({
       {...(IS_WEB ? { onMouseEnter: () => setHovered(true), onMouseLeave: () => setHovered(false) } : {})}
       style={[
         S.wsCardBase,
+        { position: "relative" },
         spacerAfter ? tokens.wsCardMarginsSpacer : tokens.wsCardMargins,
+        isExpanded
+          ? {
+              marginBottom: 0,
+              borderTopLeftRadius: 10,
+              borderTopRightRadius: 10,
+              borderBottomLeftRadius: 0,
+              borderBottomRightRadius: 0,
+              borderTopWidth: 1,
+              borderLeftWidth: 1,
+              borderRightWidth: 1,
+              borderBottomWidth: 1,
+              borderColor: tokens.wsGroupBorder,
+              borderBottomColor: tokens.dividerColor,
+            }
+          : null,
         { backgroundColor: rowBg },
       ]}
     >
@@ -1077,66 +1716,9 @@ const WorkspaceRow = memo(function WorkspaceRow({
           >
             {title}
           </Text>
-          {ws.pinnedAt && !showDesktopActions && <Icon name="Pin" size={11} color={muted} />}
+          {ws.pinnedAt && <Icon name="Pin" size={11} color={muted} />}
         </Pressable>
-        {desktopInlineActions ? (
-          showDesktopActions ? (
-            <View style={[S.rowCenterGap2, S.shrink0]}>
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel={strings.newChat}
-                onFocus={() => setActionsFocused(true)}
-                onBlur={() => setActionsFocused(false)}
-                onPress={() => onNewChat(ws)}
-                style={[S.wsQuickBtn, minHStyle]}
-              >
-                <Icon name="Plus" size={13} color={muted} />
-              </Pressable>
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel={ws.pinnedAt ? strings.unpin : strings.pin}
-                onFocus={() => setActionsFocused(true)}
-                onBlur={() => setActionsFocused(false)}
-                onPress={() => onTogglePin(ws)}
-                style={[S.wsQuickBtn, minHStyle]}
-              >
-                <Icon
-                  name={ws.pinnedAt ? "PinOff" : "Pin"}
-                  size={12.5}
-                  color={ws.pinnedAt ? colors.statusWarning : muted}
-                />
-              </Pressable>
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel={strings.edit}
-                onFocus={() => setActionsFocused(true)}
-                onBlur={() => setActionsFocused(false)}
-                onPress={() => onEdit(ws)}
-                style={[S.wsQuickBtn, minHStyle]}
-              >
-                <Icon name="Pencil" size={12.5} color={muted} />
-              </Pressable>
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel={confirmingArchive ? strings.confirmArchive : strings.archive}
-                onFocus={() => setActionsFocused(true)}
-                onBlur={() => setActionsFocused(false)}
-                onPress={handleArchivePress}
-                style={[
-                  confirmingArchive ? S.wsQuickConfirmBtn : S.wsQuickBtn,
-                  minHStyle,
-                  confirmingArchive ? { backgroundColor: tokens.wsConfirmDangerBg } : null,
-                ]}
-              >
-                {confirmingArchive ? (
-                  <Text style={tokens.wsConfirmDangerText}>{strings.confirmArchive}</Text>
-                ) : (
-                  <Icon name="Archive" size={12.5} color={muted} />
-                )}
-              </Pressable>
-            </View>
-          ) : null
-        ) : (
+        {!desktopInlineActions ? (
           <Pressable
             accessibilityRole="button"
             accessibilityLabel={strings.moreActions}
@@ -1151,14 +1733,15 @@ const WorkspaceRow = memo(function WorkspaceRow({
           >
             <Icon name="Ellipsis" size={14} color={muted} />
           </Pressable>
-        )}
+        ) : null}
         {count > 0 && (
           <Pressable
             accessibilityRole="button"
+            accessibilityState={{ expanded: isExpanded }}
             accessibilityLabel={[strings.openChats(count), needsPermission && strings.statusNeedsInput]
               .filter(Boolean)
               .join(" · ")}
-            onPress={openChats}
+            onPress={toggleChats}
             style={[S.rowCenterGap3, minHStyle]}
           >
             {needsPermission && <Text style={tokens.wsWarnText}>{strings.statusNeedsInput}</Text>}
@@ -1171,7 +1754,7 @@ const WorkspaceRow = memo(function WorkspaceRow({
               <Text style={showCountPill ? tokens.wsCountTextPill : tokens.wsCountTextNormal}>
                 {count}
               </Text>
-              <Icon name="ChevronRight" size={11} color={muted} />
+              <Icon name={isExpanded ? "ChevronDown" : "ChevronRight"} size={11} color={muted} />
             </View>
           </Pressable>
         )}
@@ -1222,6 +1805,61 @@ const WorkspaceRow = memo(function WorkspaceRow({
         ) : null}
         {relativeTime ? <Text style={tokens.wsTimeText}>{relativeTime}</Text> : null}
       </Pressable>
+      {showDesktopActions ? (
+        <View style={[S.wsDesktopOverlayActions, { backgroundColor: desktopOverlayBg }]}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={strings.newChat}
+            onFocus={() => setActionsFocused(true)}
+            onBlur={() => setActionsFocused(false)}
+            onPress={() => onNewChat(ws)}
+            style={S.wsQuickBtn}
+          >
+            <Icon name="Plus" size={13} color={muted} />
+          </Pressable>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={ws.pinnedAt ? strings.unpin : strings.pin}
+            onFocus={() => setActionsFocused(true)}
+            onBlur={() => setActionsFocused(false)}
+            onPress={() => onTogglePin(ws)}
+            style={S.wsQuickBtn}
+          >
+            <Icon
+              name={ws.pinnedAt ? "PinOff" : "Pin"}
+              size={12.5}
+              color={ws.pinnedAt ? colors.statusWarning : muted}
+            />
+          </Pressable>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={strings.edit}
+            onFocus={() => setActionsFocused(true)}
+            onBlur={() => setActionsFocused(false)}
+            onPress={() => onEdit(ws)}
+            style={S.wsQuickBtn}
+          >
+            <Icon name="Pencil" size={12.5} color={muted} />
+          </Pressable>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={confirmingArchive ? strings.confirmArchive : strings.archive}
+            onFocus={() => setActionsFocused(true)}
+            onBlur={() => setActionsFocused(false)}
+            onPress={handleArchivePress}
+            style={[
+              confirmingArchive ? S.wsQuickConfirmBtn : S.wsQuickBtn,
+              confirmingArchive ? { backgroundColor: tokens.wsConfirmDangerBg } : null,
+            ]}
+          >
+            {confirmingArchive ? (
+              <Text style={tokens.wsConfirmDangerText}>{strings.confirmArchive}</Text>
+            ) : (
+              <Icon name="Archive" size={12.5} color={muted} />
+            )}
+          </Pressable>
+        </View>
+      ) : null}
     </View>
   );
 });
@@ -3260,6 +3898,16 @@ const NewAgentModal = memo(function NewAgentModal({
 // Main list row union + MemoizedMainList
 // ---------------------------------------------------------------------------
 type MainListRow =
+  | { kind: "recent-header"; key: string; count: number; isCollapsed: boolean }
+  | {
+      kind: "recent-chat";
+      key: string;
+      agentRef: AgentRef;
+      workspaceRef: WorkspaceRef;
+      host: string;
+      hasLayout: boolean;
+      spacerAfter: boolean;
+    }
   | { kind: "bucket"; key: string; bucketKey: WorkspaceBucketKey; count: number; isCollapsed: boolean }
   | {
       kind: "project";
@@ -3274,7 +3922,20 @@ type MainListRow =
       projHostLabel: string;
       isCollapsed: boolean;
     }
-  | { kind: "workspace"; key: string; ref: WorkspaceRef; spacerAfter: boolean }
+  | { kind: "workspace"; key: string; ref: WorkspaceRef; spacerAfter: boolean; isExpanded: boolean }
+  | {
+      kind: "inline-chat";
+      key: string;
+      workspaceRef: WorkspaceRef;
+      agentRef: AgentRef;
+      host: string;
+      hasLayout: boolean;
+      isDrawerFirst: boolean;
+      isLastChat: boolean;
+      isDrawerLast: boolean;
+      spacerAfter: boolean;
+    }
+  | { kind: "inline-more"; key: string; workspaceRef: WorkspaceRef; totalCount: number; spacerAfter: boolean }
   | { kind: "more"; key: string; groupKey: string; full: boolean; remaining: number };
 
 const keyExtractorMain = (item: MainListRow) => item.key;
@@ -3355,10 +4016,14 @@ interface SidebarListShellProps {
   projectRefs: readonly ProjectRef[];
   projectRefByKey: ReadonlyMap<string, ProjectRef>;
   visibleByWorkspace: ReadonlyMap<string, readonly AgentRef[]>;
+  prioritizedByWorkspace: ReadonlyMap<string, readonly AgentRef[]>;
+  orderedTopChats: readonly { agentRef: AgentRef; workspaceKey: string }[];
+  layouts: ReadonlyMap<string, PluginWorkspaceLayout>;
   permissionWorkspaceKeys: ReadonlySet<string>;
   selectionStore: SelectionStore;
   treeBridgeRef: MutableRefObject<SidebarTreeBridge | null>;
   onOpenWorkspace: (ref: WorkspaceRef) => void;
+  onOpenAgent: (ref: AgentRef) => void;
   onOpenProject: (ref: ProjectRef) => void;
   onOpenPicker: (target: ChatTarget) => void;
   onNewChat: (ws: PluginWorkspaceSnapshot) => void;
@@ -3381,10 +4046,14 @@ const SidebarListShell = memo(function SidebarListShell({
   projectRefs,
   projectRefByKey,
   visibleByWorkspace,
+  prioritizedByWorkspace,
+  orderedTopChats,
+  layouts,
   permissionWorkspaceKeys,
   selectionStore,
   treeBridgeRef,
   onOpenWorkspace,
+  onOpenAgent,
   onOpenProject,
   onOpenPicker,
   onNewChat,
@@ -3395,6 +4064,8 @@ const SidebarListShell = memo(function SidebarListShell({
   const toast = useToast();
   const timeBasis = appearanceSettingsValues.timeBasis;
   const projectLimit = Number(appearanceSettingsValues.projectLimit);
+  const recentChatsLimit = Number(appearanceSettingsValues.recentChatsLimit);
+  const workspaceChatLimit = Number(appearanceSettingsValues.workspaceChatLimit);
 
   const [groupMode, setGroupMode] = useState<SidebarGroupMode>(appearanceSettingsValues.groupMode);
   useEffect(() => {
@@ -3511,6 +4182,11 @@ const SidebarListShell = memo(function SidebarListShell({
   const olderAllRefs = bucketsByKey.get("older") ?? [];
 
   const workspaceStrings = useStableWorkspaceStrings(t);
+  const agentRowStrings = useStableAgentStrings(t, "");
+  const agentRowStringsRef = useRef(agentRowStrings);
+  agentRowStringsRef.current = agentRowStrings;
+  const layoutsRef = useRef(layouts);
+  layoutsRef.current = layouts;
   const searchContextRef = useRef({ query, matches });
   searchContextRef.current = { query, matches };
 
@@ -3527,9 +4203,92 @@ const SidebarListShell = memo(function SidebarListShell({
     [onOpenPicker],
   );
 
+  const handleToggleWorkspaceChats = useCallback((wsKey: string) => {
+    treeRef.current.toggleWorkspace(wsKey);
+  }, []);
+
   const handleToggleProject = useCallback((groupKey: string) => {
     treeRef.current.toggleProject(groupKey);
   }, []);
+
+  const handleCloseInlineChatTab = useCallback(
+    (wsKey: string, ref: AgentRef) => {
+      const wsLayout = layoutsRef.current.get(wsKey);
+      if (!wsLayout) return;
+      try {
+        const tabId = agentTabs(wsLayout)?.get(ref.id);
+        if (tabId) wsLayout.close(tabId);
+        else toast.error(agentRowStringsRef.current.noChatLayout);
+      } catch (err) {
+        toast.error(getErrorMessage(err));
+      }
+    },
+    [toast],
+  );
+
+  const closeHandlersCacheRef = useRef<Map<string, (ref: AgentRef) => void>>(new Map());
+  const getCloseTabHandler = useCallback(
+    (wsKey: string, hasLayout: boolean) => {
+      if (!hasLayout) return undefined;
+      let fn = closeHandlersCacheRef.current.get(wsKey);
+      if (!fn) {
+        fn = (ref: AgentRef) => handleCloseInlineChatTab(wsKey, ref);
+        closeHandlersCacheRef.current.set(wsKey, fn);
+      }
+      return fn;
+    },
+    [handleCloseInlineChatTab],
+  );
+
+  const handleTogglePinAgentInline = useCallback(
+    async (agentRef: AgentRef, currentlyPinned: boolean) => {
+      try {
+        await paseo.agents.ref(agentRef).setMetadata({
+          [AGENT_PINNED_META_KEY]: currentlyPinned ? null : new Date().toISOString(),
+        });
+        toast.show(
+          currentlyPinned
+            ? agentRowStringsRef.current.toastChatUnpinned
+            : agentRowStringsRef.current.toastChatPinned,
+          { variant: "success" },
+        );
+      } catch (err) {
+        toast.error(getErrorMessage(err));
+      }
+    },
+    [paseo, toast],
+  );
+
+  const handleCheckRemoteArchiveInline = useCallback(
+    (agentRef: AgentRef): boolean => {
+      try {
+        const localId = paseo.agents.ref(agentRef.id).address.serverId;
+        if (!localId || localId === agentRef.hostId) {
+          toast.error(agentRowStringsRef.current.noChatLayout);
+          return false;
+        }
+        return true;
+      } catch (err) {
+        toast.error(getErrorMessage(err));
+        return false;
+      }
+    },
+    [paseo, toast],
+  );
+
+  const handleArchiveAgentInline = useCallback(
+    async (agentRef: AgentRef): Promise<boolean> => {
+      try {
+        await paseo.agents.ref(agentRef).archive();
+        toast.show(agentRowStringsRef.current.toastChatArchived, { variant: "info" });
+        return true;
+      } catch (err) {
+        toast.error(getErrorMessage(err));
+        return false;
+      }
+    },
+    [paseo, toast],
+  );
 
   const handleOpenProjectFromModal = useCallback(
     (ref: ProjectRef) => {
@@ -3620,18 +4379,129 @@ const SidebarListShell = memo(function SidebarListShell({
     flexShrink: 0,
   });
 
-  const activeCollapsedBuckets = groupMode === "time" ? tree.collapsedBuckets : null;
+  const activeCollapsedBuckets = tree.collapsedBuckets;
+  const activeExpandedWorkspaces = tree.workspaces;
   const activeExpandedProjects = groupMode === "project" ? tree.projects : null;
   const activeFullProjects = groupMode === "project" ? tree.full : null;
+
+  const visibleWorkspaceByKey = useMemo(() => {
+    const map = new Map<string, WorkspaceRef>();
+    for (const g of bucketGroups) {
+      for (const ref of g.items) {
+        map.set(ref.key, ref);
+      }
+    }
+    return map;
+  }, [bucketGroups]);
+
+  const topRecentChats = useMemo(() => {
+    if (recentChatsLimit <= 0 || visibleWorkspaceByKey.size === 0) return [];
+    const out: Array<{ agentRef: AgentRef; workspaceRef: WorkspaceRef; host: string; hasLayout: boolean }> = [];
+    for (const entry of orderedTopChats) {
+      const wsRef = visibleWorkspaceByKey.get(entry.workspaceKey);
+      if (!wsRef) continue;
+      if (normalizedQuery) {
+        const wsMatches = matches.get(entry.workspaceKey);
+        if (wsMatches && !wsMatches.some((m) => m.key === entry.agentRef.key)) continue;
+      }
+      out.push({
+        agentRef: entry.agentRef,
+        workspaceRef: wsRef,
+        host: hostLabelById.get(entry.agentRef.hostId) ?? entry.agentRef.hostId,
+        hasLayout: layouts.has(entry.workspaceKey),
+      });
+      if (out.length >= recentChatsLimit) break;
+    }
+    return out;
+  }, [recentChatsLimit, visibleWorkspaceByKey, orderedTopChats, normalizedQuery, matches, hostLabelById, layouts]);
 
   const mainRows = useMemo<MainListRow[]>(() => {
     const out: MainListRow[] = [];
     if (totalVisible === 0) return out;
+
+    const expandedSet = new Set(activeExpandedWorkspaces);
+
+    const pushWorkspaceAndChats = (ref: WorkspaceRef, isLastInSection: boolean) => {
+      const found = matches.get(ref.key);
+      const prioritized = prioritizedByWorkspace.get(ref.key) ?? visibleByWorkspace.get(ref.key) ?? EMPTY_AGENTS;
+      let chats: readonly AgentRef[] = prioritized;
+      if (found) {
+        const foundSet = new Set(found.map((a) => a.key));
+        const orderedFound = prioritized.filter((a) => foundSet.has(a.key));
+        chats = orderedFound.length ? orderedFound : found;
+      }
+      const totalCount = visibleByWorkspace.get(ref.key)?.length ?? chats.length;
+      const isExpanded = expandedSet.has(ref.key) && chats.length > 0;
+
+      out.push({
+        kind: "workspace",
+        key: ref.key,
+        ref,
+        spacerAfter: !isExpanded && isLastInSection,
+        isExpanded,
+      });
+
+      if (!isExpanded) return;
+
+      const preview = chats.slice(0, workspaceChatLimit);
+      const hasMoreChats = totalCount > preview.length;
+      const host = hostLabelById.get(ref.hostId) ?? ref.hostId;
+      const hasLayout = layouts.has(ref.key);
+      for (let j = 0; j < preview.length; j += 1) {
+        const isLastPreview = j === preview.length - 1;
+        out.push({
+          kind: "inline-chat",
+          key: `inline:${ref.key}:${preview[j].key}`,
+          workspaceRef: ref,
+          agentRef: preview[j],
+          host,
+          hasLayout,
+          isDrawerFirst: j === 0,
+          isLastChat: isLastPreview,
+          isDrawerLast: !hasMoreChats && isLastPreview,
+          spacerAfter: !hasMoreChats && isLastPreview && isLastInSection,
+        });
+      }
+      if (hasMoreChats) {
+        out.push({
+          kind: "inline-more",
+          key: `inline-more:${ref.key}`,
+          workspaceRef: ref,
+          totalCount,
+          spacerAfter: isLastInSection,
+        });
+      }
+    };
+
+    if (topRecentChats.length > 0) {
+      const recentCollapsed = !normalizedQuery && activeCollapsedBuckets.includes("recentChats");
+      out.push({
+        kind: "recent-header",
+        key: "header:recentChats",
+        count: topRecentChats.length,
+        isCollapsed: recentCollapsed,
+      });
+      if (!recentCollapsed) {
+        for (let i = 0; i < topRecentChats.length; i += 1) {
+          const item = topRecentChats[i];
+          out.push({
+            kind: "recent-chat",
+            key: `recent:${item.agentRef.key}`,
+            agentRef: item.agentRef,
+            workspaceRef: item.workspaceRef,
+            host: item.host,
+            hasLayout: item.hasLayout,
+            spacerAfter: i === topRecentChats.length - 1,
+          });
+        }
+      }
+    }
+
     if (groupMode === "time") {
       for (const bucketKey of BUCKET_ORDER) {
         const refs = bucketsByKey.get(bucketKey);
         if (!refs || refs.length === 0) continue;
-        const isCollapsed = !normalizedQuery && Boolean(activeCollapsedBuckets?.includes(bucketKey));
+        const isCollapsed = !normalizedQuery && activeCollapsedBuckets.includes(bucketKey);
         out.push({
           kind: "bucket",
           key: `bucket:${bucketKey}`,
@@ -3641,12 +4511,7 @@ const SidebarListShell = memo(function SidebarListShell({
         });
         if (!isCollapsed) {
           for (let i = 0; i < refs.length; i += 1) {
-            out.push({
-              kind: "workspace",
-              key: refs[i].key,
-              ref: refs[i],
-              spacerAfter: i === refs.length - 1,
-            });
+            pushWorkspaceAndChats(refs[i], i === refs.length - 1);
           }
         }
       }
@@ -3676,12 +4541,7 @@ const SidebarListShell = memo(function SidebarListShell({
       });
       if (!isCollapsed) {
         for (let i = 0; i < rows.length; i += 1) {
-          out.push({
-            kind: "workspace",
-            key: rows[i].key,
-            ref: rows[i],
-            spacerAfter: !hasMore && i === rows.length - 1,
-          });
+          pushWorkspaceAndChats(rows[i], !hasMore && i === rows.length - 1);
         }
         if (hasMore) {
           out.push({
@@ -3697,15 +4557,22 @@ const SidebarListShell = memo(function SidebarListShell({
     return out;
   }, [
     totalVisible,
+    topRecentChats,
     groupMode,
     bucketsByKey,
     normalizedQuery,
     activeCollapsedBuckets,
+    activeExpandedWorkspaces,
     activeExpandedProjects,
     activeFullProjects,
     projectGroups,
     projectRefByKey,
     projectLimit,
+    workspaceChatLimit,
+    matches,
+    prioritizedByWorkspace,
+    visibleByWorkspace,
+    layouts,
     hostLabelById,
     counts,
   ]);
@@ -3720,13 +4587,114 @@ const SidebarListShell = memo(function SidebarListShell({
     }),
     [t],
   );
+  const topRecentChatsTitle = t("topRecentChats");
   const bulkArchiveLabel = t("bulkArchive");
   const showLessLabel = t("showLess");
   const tRef = useRef(t);
   tRef.current = t;
+  const inlineRowHeight = compact ? 40 : appearance.subRowHeight + 4;
+  const drawerRailLeft = appearance.rowPaddingHorizontal + 4;
 
   const renderMainItem = useCallback(
     ({ item }: { item: MainListRow }) => {
+      if (item.kind === "recent-header") {
+        return (
+          <View>
+            <Pressable
+              onPress={() => treeRef.current.toggleBucket("recentChats")}
+              style={S.bucketRow}
+            >
+              <View style={S.rowCenterGap5}>
+                <Icon
+                  name={item.isCollapsed ? "ChevronRight" : "ChevronDown"}
+                  size={11}
+                  color={theme.colors.foregroundMuted}
+                />
+                <Icon name="MessageSquare" size={11} color={theme.colors.foregroundMuted} />
+                <Text
+                  style={{
+                    fontSize: appearance.sectionFontSize,
+                    fontWeight: "500",
+                    fontFamily: appearance.fontFamily,
+                    color: theme.colors.foregroundMuted,
+                    opacity: appearance.sectionOpacity,
+                    letterSpacing: 0.2,
+                  }}
+                >
+                  {topRecentChatsTitle} · {item.count}
+                </Text>
+              </View>
+            </Pressable>
+            {item.isCollapsed ? (
+              <View style={[S.recentSectionDivider, { backgroundColor: tokens.softBorder }]} />
+            ) : null}
+          </View>
+        );
+      }
+      if (item.kind === "recent-chat") {
+        return (
+          <RecentChatRow
+            agentRef={item.agentRef}
+            workspaceRef={item.workspaceRef}
+            host={item.host}
+            showHostChip={showHostChip}
+            compact={compact}
+            spacerAfter={item.spacerAfter}
+            selectionStore={selectionStore}
+            nowMs={nowMs}
+            theme={theme}
+            tokens={tokens}
+            strings={agentRowStrings}
+            onSelect={onOpenAgent}
+            onCloseTab={getCloseTabHandler(item.workspaceRef.key, item.hasLayout)}
+            onTogglePin={handleTogglePinAgentInline}
+            onCheckRemoteArchive={handleCheckRemoteArchiveInline}
+            onArchiveAgent={handleArchiveAgentInline}
+          />
+        );
+      }
+      if (item.kind === "inline-chat") {
+        return (
+          <AgentSubRow
+            agentRef={item.agentRef}
+            selectionStore={selectionStore}
+            compact={compact}
+            indented
+            isDrawerFirst={item.isDrawerFirst}
+            isLastChat={item.isLastChat}
+            isDrawerLast={item.isDrawerLast}
+            drawerMarginHorizontal={appearance.rowMarginHorizontal}
+            drawerRailLeft={drawerRailLeft}
+            spacerAfter={item.spacerAfter}
+            warningHost={item.host}
+            rowHeight={inlineRowHeight}
+            nowMs={nowMs}
+            theme={theme}
+            tokens={tokens}
+            strings={agentRowStrings}
+            onSelect={onOpenAgent}
+            onCloseTab={getCloseTabHandler(item.workspaceRef.key, item.hasLayout)}
+            onTogglePin={handleTogglePinAgentInline}
+            onCheckRemoteArchive={handleCheckRemoteArchiveInline}
+            onArchiveAgent={handleArchiveAgentInline}
+          />
+        );
+      }
+      if (item.kind === "inline-more") {
+        return (
+          <InlineMoreChatsRow
+            workspaceRef={item.workspaceRef}
+            label={tRef.current("moreChats", { count: item.totalCount })}
+            compact={compact}
+            drawerMarginHorizontal={appearance.rowMarginHorizontal}
+            drawerRailLeft={drawerRailLeft}
+            spacerAfter={item.spacerAfter}
+            theme={theme}
+            tokens={tokens}
+            onOpenChats={handleOpenChats}
+          />
+        );
+      }
       if (item.kind === "workspace") {
         const ref = item.ref;
         const found = matches.get(ref.key);
@@ -3738,6 +4706,7 @@ const SidebarListShell = memo(function SidebarListShell({
             selectionStore={selectionStore}
             count={found?.length ?? visible?.length ?? 0}
             needsPermission={permissionWorkspaceKeys.has(ref.key)}
+            isExpanded={item.isExpanded}
             host={hostLabelById.get(ref.hostId) ?? ref.hostId}
             showProject={groupMode === "time"}
             nowMs={nowMs}
@@ -3754,7 +4723,7 @@ const SidebarListShell = memo(function SidebarListShell({
             onEdit={setEditingWs}
             onArchive={handleArchive}
             onActions={setTouchMenuWs}
-            onChats={handleOpenChats}
+            onToggleChats={handleToggleWorkspaceChats}
           />
         );
       }
@@ -3885,11 +4854,21 @@ const SidebarListShell = memo(function SidebarListShell({
       tokens,
       compact,
       workspaceStrings,
+      agentRowStrings,
+      topRecentChatsTitle,
+      inlineRowHeight,
+      drawerRailLeft,
       onOpenWorkspace,
+      onOpenAgent,
       onNewChat,
       handleTogglePin,
       handleArchive,
       handleOpenChats,
+      handleToggleWorkspaceChats,
+      getCloseTabHandler,
+      handleTogglePinAgentInline,
+      handleCheckRemoteArchiveInline,
+      handleArchiveAgentInline,
       bucketTitles,
       bulkArchiveLabel,
       showHostChip,
@@ -4368,6 +5347,7 @@ interface SidebarDataShellProps {
   pickerDataStore: PickerDataStore;
   treeBridgeRef: MutableRefObject<SidebarTreeBridge | null>;
   onOpenWorkspace: (ref: WorkspaceRef) => void;
+  onOpenAgent: (ref: AgentRef) => void;
   onOpenProject: (ref: ProjectRef) => void;
   onOpenPicker: (target: ChatTarget) => void;
   onNewChat: (ws: PluginWorkspaceSnapshot) => void;
@@ -4382,6 +5362,7 @@ const SidebarDataShell = memo(function SidebarDataShell({
   pickerDataStore,
   treeBridgeRef,
   onOpenWorkspace,
+  onOpenAgent,
   onOpenProject,
   onOpenPicker,
   onNewChat,
@@ -4536,6 +5517,75 @@ const SidebarDataShell = memo(function SidebarDataShell({
     return result;
   }, [ordered, layouts, revision]);
 
+  const rankedGroups = useAgents(
+    useMemo(
+      () => ({
+        where: (a: PluginAgentSnapshot) => !a.background,
+        groupBy: (a: PluginAgentSnapshot) => String(agentPriority(a)),
+        orderBy: (a: PluginAgentSnapshot, b: PluginAgentSnapshot) => {
+          const pa = agentPriority(a);
+          const pb = agentPriority(b);
+          if (pa === 2 && pb === 2) {
+            const pinDiff = parseIsoMs(getAgentPinnedAt(b)) - parseIsoMs(getAgentPinnedAt(a));
+            if (pinDiff !== 0) return pinDiff;
+          }
+          return b.lastActivityAt.localeCompare(a.lastActivityAt) || a.ref.key.localeCompare(b.ref.key);
+        },
+      }),
+      [],
+    ),
+  );
+
+  const prevRecentTopRef = useRef<{ running: Set<string>; recent: readonly AgentRef[] } | null>(null);
+  const stabilizedRecentTop = useMemo(() => {
+    const prior = prevRecentTopRef.current;
+    const started = new Set(
+      running.filter((ref) => !prior?.running.has(ref.key)).map((ref) => ref.key),
+    );
+    const recentRaw = rankedGroups.find((g) => g.key === "3")?.items ?? EMPTY_AGENTS;
+    return {
+      running: new Set(running.map((ref) => ref.key)),
+      recent: keepChatOrder(recentRaw, prior?.recent, started),
+    };
+  }, [rankedGroups, running]);
+  useEffect(() => {
+    prevRecentTopRef.current = stabilizedRecentTop;
+  }, [stabilizedRecentTop]);
+
+  const { orderedTopChats, prioritizedByWorkspace } = useMemo(() => {
+    const wsKeyByAgentKey = new Map<string, string>();
+    for (const [wsKey, refs] of visibleByWorkspace) {
+      for (const ref of refs) {
+        wsKeyByAgentKey.set(ref.key, wsKey);
+      }
+    }
+    const top: Array<{ agentRef: AgentRef; workspaceKey: string }> = [];
+    const byWs = new Map<string, AgentRef[]>();
+    const bands: readonly (readonly AgentRef[])[] = [
+      rankedGroups.find((g) => g.key === "0")?.items ?? EMPTY_AGENTS,
+      rankedGroups.find((g) => g.key === "1")?.items ?? EMPTY_AGENTS,
+      rankedGroups.find((g) => g.key === "2")?.items ?? EMPTY_AGENTS,
+      stabilizedRecentTop.recent,
+    ];
+    for (const band of bands) {
+      for (const agentRef of band) {
+        const wsKey = wsKeyByAgentKey.get(agentRef.key);
+        if (!wsKey) continue;
+        top.push({ agentRef, workspaceKey: wsKey });
+        let arr = byWs.get(wsKey);
+        if (!arr) {
+          arr = [];
+          byWs.set(wsKey, arr);
+        }
+        arr.push(agentRef);
+      }
+    }
+    return {
+      orderedTopChats: top,
+      prioritizedByWorkspace: byWs as ReadonlyMap<string, readonly AgentRef[]>,
+    };
+  }, [visibleByWorkspace, rankedGroups, stabilizedRecentTop]);
+
   const permissionGroups = useAgents(
     useMemo(
       () => ({
@@ -4599,10 +5649,14 @@ const SidebarDataShell = memo(function SidebarDataShell({
       projectRefs={projectRefs}
       projectRefByKey={projectRefByKey}
       visibleByWorkspace={visibleByWorkspace}
+      prioritizedByWorkspace={prioritizedByWorkspace}
+      orderedTopChats={orderedTopChats}
+      layouts={layouts}
       permissionWorkspaceKeys={permissionWorkspaceKeys}
       selectionStore={selectionStore}
       treeBridgeRef={treeBridgeRef}
       onOpenWorkspace={onOpenWorkspace}
+      onOpenAgent={onOpenAgent}
       onOpenProject={onOpenProject}
       onOpenPicker={onOpenPicker}
       onNewChat={onNewChat}
@@ -4665,6 +5719,10 @@ export function FocusSidebarView({
   navigationRef.current = navigation;
   const handleOpenWorkspace = useCallback(
     (ref: WorkspaceRef) => navigationRef.current.openWorkspace(ref),
+    [],
+  );
+  const handleOpenAgent = useCallback(
+    (ref: AgentRef) => navigationRef.current.openAgent(ref),
     [],
   );
   const handleOpenProject = useCallback(
@@ -4756,6 +5814,7 @@ export function FocusSidebarView({
           pickerDataStore={pickerDataStore}
           treeBridgeRef={treeBridgeRef}
           onOpenWorkspace={handleOpenWorkspace}
+          onOpenAgent={handleOpenAgent}
           onOpenProject={handleOpenProject}
           onOpenPicker={setPickerTarget}
           onNewChat={handleOpenNewChat}

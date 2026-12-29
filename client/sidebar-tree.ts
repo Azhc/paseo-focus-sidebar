@@ -113,6 +113,10 @@ export function useSidebarTree(
     (key: string) => setLocal({ ...treeRef.current, projects: toggle(treeRef.current.projects, key, singleProject) }),
     [singleProject],
   );
+  const toggleWorkspace = useCallback(
+    (key: string) => setLocal({ ...treeRef.current, workspaces: toggle(treeRef.current.workspaces, key) }),
+    [],
+  );
   const toggleFull = useCallback(
     (key: string) => setLocal({ ...treeRef.current, full: toggle(treeRef.current.full, key) }),
     [],
@@ -133,8 +137,9 @@ export function useSidebarTree(
         ...treeRef.current,
         current,
         full: [],
+        workspaces: [],
         projects: time ? treeRef.current.projects : [],
-        collapsedBuckets: time ? [...BUCKET_ORDER] : treeRef.current.collapsedBuckets,
+        collapsedBuckets: time ? [...BUCKET_ORDER, "recentChats"] : treeRef.current.collapsedBuckets,
       });
     },
     [],
@@ -144,6 +149,7 @@ export function useSidebarTree(
     ...tree,
     follow,
     toggleProject,
+    toggleWorkspace,
     toggleFull,
     toggleBucket,
     collapse,
